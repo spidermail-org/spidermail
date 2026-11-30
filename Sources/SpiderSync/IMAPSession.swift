@@ -88,12 +88,16 @@ public struct RemoteHeader: Sendable, Equatable {
     public var size: Int?
     public var listUnsubscribe: String?
     public var listUnsubscribePost: Bool
+    /// Raw References header (for threading).
+    public var references: String?
 
     public init(
         uid: UInt32, messageID: String? = nil, inReplyTo: String? = nil, subject: String,
         fromName: String, fromAddress: String, date: Date?, seen: Bool = false, flagged: Bool = false,
-        answered: Bool = false, size: Int? = nil, listUnsubscribe: String? = nil, listUnsubscribePost: Bool = false
+        answered: Bool = false, size: Int? = nil, listUnsubscribe: String? = nil, listUnsubscribePost: Bool = false,
+        references: String? = nil
     ) {
+        self.references = references
         self.listUnsubscribePost = listUnsubscribePost
         self.uid = uid
         self.messageID = messageID

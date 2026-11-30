@@ -108,7 +108,7 @@ public actor AccountSyncer {
             headers = try await session.fetchNewestHeaders(count: initialWindow, messageCount: status.messageCount)
         }
         let fresh = headers.filter { !local.contains(Int64($0.uid)) }
-        try store.upsert(fresh.map { stored($0, mailbox: name) })
+        try store.upsertThreaded(fresh.map { stored($0, mailbox: name) })
         report.added = fresh.count
 
         folder.uidValidity = Int64(status.uidValidity)
@@ -128,6 +128,7 @@ public actor AccountSyncer {
             inReplyTo: h.inReplyTo, listUnsubscribe: h.listUnsubscribe
         )
         m.listUnsubscribePost = h.listUnsubscribePost
+        m.references = h.references
         return m
     }
 

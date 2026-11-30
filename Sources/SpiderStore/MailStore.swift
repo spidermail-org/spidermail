@@ -25,6 +25,9 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
     public var listUnsubscribe: String?
     /// The list supports RFC 8058 one-click unsubscribe (List-Unsubscribe-Post header).
     public var listUnsubscribePost: Bool = false
+    /// Raw References header (v7) and the conversation this message belongs to.
+    public var references: String?
+    public var threadID: String?
 
     public init(
         id: Int64? = nil, accountID: String, mailbox: String, uid: Int64, messageID: String?,
@@ -99,6 +102,7 @@ public final class MailStore: Sendable {
         registerOutboxMigration(&m)  // v3, MailStore+Outbox.swift
         registerSendMigration(&m)    // v4 + v5, MailStore+Send.swift
         registerLedgerMigration(&m)  // v6, MailStore+Ledger.swift
+        registerThreadMigration(&m)  // v7, MailStore+Threads.swift
         return m
     }
 

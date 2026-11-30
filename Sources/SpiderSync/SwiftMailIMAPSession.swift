@@ -72,7 +72,7 @@ public final class SwiftMailIMAPSession: IMAPSession {
         )
     }
 
-    static let headerFields = ["List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To"]
+    static let headerFields = ["List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To", "References"]
 
     public func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
         guard messageCount > 0, count > 0 else { return [] }
@@ -196,7 +196,8 @@ public final class SwiftMailIMAPSession: IMAPSession {
             answered: info.flags.contains(.answered),
             size: info.size,
             listUnsubscribe: field("List-Unsubscribe"),
-            listUnsubscribePost: field("List-Unsubscribe-Post")?.lowercased().contains("one-click") == true
+            listUnsubscribePost: field("List-Unsubscribe-Post")?.lowercased().contains("one-click") == true,
+            references: field("References")
         )
     }
 }
