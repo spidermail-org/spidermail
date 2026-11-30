@@ -133,18 +133,42 @@ final class AppModel {
         reloadDrafts()
     }
 
+    /// Connects a saved account, retrying with backoff when the failure looks temporary
+    /// (timeouts, network, throttling). A rejected password or token is not retried: retrying
+    /// would only lock the account; the user has to sign in again.
     private func connectSaved(_ config: AccountConfig) async {
-        do {
-            guard let credential = try await storedCredential(for: config) else {
-                debugLog("start: no stored credential for \(config.email)")
-                lastError = "\(config.email): sign in again (no saved password or token)."
+        let delays: [Duration] = [.seconds(30), .seconds(60), .seconds(120), .seconds(300)]
+        var attempt = 0
+        while !Task.isCancelled, accounts.contains(where: { $0.id == config.id }), runtimes[config.id] == nil {
+            do {
+                guard let credential = try await storedCredential(for: config) else {
+                    debugLog("start: no stored credential for \(config.email)")
+                    lastError = "\(config.email): sign in again (no saved password or token)."
+                    return
+                }
+                debugLog("connecting \(config.email) at \(config.imap.host):\(config.imap.port) (attempt \(attempt + 1))")
+                try await connect(config, credential: credential)
+                if attempt > 0 { status = "\(config.email) connected" }
                 return
+            } catch {
+                if Self.isAuthenticationFailure(error) {
+                    report(error, account: config.email)
+                    lastError = "\(config.email): the server rejected the saved password or sign-in. Remove the account and add it again with a new app password."
+                    return
+                }
+                let delay = attempt < delays.count ? delays[attempt] : .seconds(600)
+                debugLog("connect \(config.email) failed (\(error)); retrying in \(delay)")
+                status = "\(config.email): could not connect, retrying"
+                attempt += 1
+                try? await Task.sleep(for: delay)
             }
-            debugLog("start: connecting \(config.email) at \(config.imap.host):\(config.imap.port)")
-            try await connect(config, credential: credential)
-        } catch {
-            report(error, account: config.email)
         }
+    }
+
+    static func isAuthenticationFailure(_ error: Error) -> Bool {
+        let text = "\(error)".lowercased()
+        return ["authenticationfailed", "invalid credentials", "invalid login", "authentication failed", "invalid_grant", "signed out"]
+            .contains { text.contains($0) }
     }
 
     /// The password, or OAuth tokens wrapped in a provider that refreshes them and writes each
