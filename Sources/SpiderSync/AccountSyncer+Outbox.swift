@@ -1,0 +1,154 @@
+import Foundation
+import SpiderStore
+
+/// What the user asked for. Resolved to a `PendingChange` (and a destination folder) by `perform`.
+public enum MailAction: Sendable, Equatable {
+    case markRead(Bool)
+    case flag(Bool)
+    case archive
+    case trash
+}
+
+/// Handle for undoing an action.
+public struct UndoTicket: Sendable, Equatable {
+    public var changeID: Int64
+    public var kind: PendingChange.Kind
+    public var accountID: String
+    public var mailbox: String
+    public var uids: [Int64]
+}
+
+public struct OutboxResult: Sendable, Equatable {
+    public var sent = 0
+    /// Human-readable reasons for changes that were dropped and rolled back.
+    public var rolledBack: [String] = []
+    public var willRetry = 0
+}
+
+extension AccountSyncer {
+    public enum ActionError: Error, Equatable, CustomStringConvertible {
+        case noArchiveFolder
+        case noTrashFolder
+        case alreadyInFolder(String)
+        case nothingSelected
+
+        public var description: String {
+            switch self {
+            case .noArchiveFolder: "This account has no Archive folder."
+            case .noTrashFolder: "This account has no Trash folder."
+            case .alreadyInFolder(let f): "Already in \(f)."
+            case .nothingSelected: "No messages selected."
+            }
+        }
+    }
+
+    /// How long a move waits before it is sent, so Undo can cancel it without touching the server.
+    public static let defaultUndoWindow: TimeInterval = 5
+
+    /// Queues an action and applies it locally at once. No network: call `flushOutbox` to send.
+    public func perform(_ action: MailAction, mailbox: String, uids: [Int64], undoWindow: TimeInterval = defaultUndoWindow) throws -> UndoTicket {
+        guard !uids.isEmpty else { throw ActionError.nothingSelected }
+        let change: PendingChange
+        switch action {
+        case .markRead(let read):
+            change = PendingChange(accountID: accountID, mailbox: mailbox, kind: read ? .markSeen : .markUnseen, uids: uids)
+        case .flag(let on):
+            change = PendingChange(accountID: accountID, mailbox: mailbox, kind: on ? .flag : .unflag, uids: uids)
+        case .archive, .trash:
+            let target = try destination(for: action, from: mailbox)
+            change = PendingChange(accountID: accountID, mailbox: mailbox, kind: .move, uids: uids, target: target,
+                                   notBefore: Date().addingTimeInterval(undoWindow))
+        }
+        let queued = try store.enqueue(change)
+        return UndoTicket(changeID: queued.id!, kind: queued.kind, accountID: accountID, mailbox: mailbox, uids: uids)
+    }
+
+    /// Archive: the folder marked \Archive, else Gmail-style \All ("All Mail"). Trash: \Trash.
+    func destination(for action: MailAction, from mailbox: String) throws -> String {
+        let folders = try store.folders(accountID: accountID).filter(\.selectable)
+        let target: String?
+        switch action {
+        case .archive:
+            target = (folders.first { $0.role == FolderRole.archive.rawValue } ?? folders.first { $0.role == FolderRole.all.rawValue })?.name
+            guard let target else { throw ActionError.noArchiveFolder }
+            guard target != mailbox else { throw ActionError.alreadyInFolder(target) }
+            return target
+        case .trash:
+            target = folders.first { $0.role == FolderRole.trash.rawValue }?.name
+            guard let target else { throw ActionError.noTrashFolder }
+            guard target != mailbox else { throw ActionError.alreadyInFolder(target) }
+            return target
+        case .markRead, .flag:
+            preconditionFailure("not a move")
+        }
+    }
+
+    /// Undoes an action. A move still inside its undo window is cancelled locally (the server
+    /// never sees it). A flag change is reversed by queueing the opposite change.
+    /// Returns false when the move has already been sent.
+    @discardableResult
+    public func undo(_ ticket: UndoTicket) throws -> Bool {
+        if ticket.kind.isMove {
+            return try store.cancelPendingMove(id: ticket.changeID)
+        }
+        guard let inverse = ticket.kind.inverse else { return false }
+        try store.enqueue(PendingChange(accountID: accountID, mailbox: ticket.mailbox, kind: inverse, uids: ticket.uids))
+        return true
+    }
+
+    /// Flag changes are retried this many times on errors before being dropped.
+    static let maxFlagAttempts = 3
+
+    /// Sends every due change, in order. Flag changes are retried on failure (they are
+    /// idempotent); moves are never retried (a failed MOVE may be half done): they are rolled
+    /// back locally and the folder is re-synced so the list shows what the server really did.
+    @discardableResult
+    public func flushOutbox(now: Date = Date()) async throws -> OutboxResult {
+        var result = OutboxResult()
+        var resync: Set<String> = []
+        try await exclusive {
+            for change in try store.dueChanges(accountID: accountID, now: now) {
+                let uids = change.uids.map { UInt32($0) }
+                do {
+                    _ = try await select(change.mailbox)
+                    switch change.kind {
+                    case .markSeen: try await session.setFlag(.seen, to: true, uids: uids)
+                    case .markUnseen: try await session.setFlag(.seen, to: false, uids: uids)
+                    case .flag: try await session.setFlag(.flagged, to: true, uids: uids)
+                    case .unflag: try await session.setFlag(.flagged, to: false, uids: uids)
+                    case .move: try await session.move(uids: uids, to: change.target ?? "")
+                    }
+                    try store.completeChange(change)
+                    result.sent += 1
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    let giveUp = change.kind.isMove || change.attempts + 1 >= Self.maxFlagAttempts
+                    try store.failChange(change, error: String(describing: error), giveUp: giveUp)
+                    if giveUp {
+                        result.rolledBack.append("\(Self.describe(change)) failed: \(error)")
+                        resync.insert(change.mailbox)
+                    } else {
+                        result.willRetry += 1
+                    }
+                }
+            }
+        }
+        for folder in resync {
+            _ = try? await syncFolder(folder)
+        }
+        return result
+    }
+
+    static func describe(_ change: PendingChange) -> String {
+        let n = change.uids.count
+        let what = n == 1 ? "1 message" : "\(n) messages"
+        switch change.kind {
+        case .markSeen: return "Marking \(what) read"
+        case .markUnseen: return "Marking \(what) unread"
+        case .flag: return "Flagging \(what)"
+        case .unflag: return "Unflagging \(what)"
+        case .move: return "Moving \(what) to \(change.target ?? "?")"
+        }
+    }
+}

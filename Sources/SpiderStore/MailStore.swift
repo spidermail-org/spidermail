@@ -93,7 +93,8 @@ public final class MailStore: Sendable {
                 t.column("snippet")
             }
         }
-        registerSyncMigration(&m)  // v2, MailStore+Sync.swift
+        registerSyncMigration(&m)    // v2, MailStore+Sync.swift
+        registerOutboxMigration(&m)  // v3, MailStore+Outbox.swift
         return m
     }
 
@@ -118,6 +119,7 @@ public final class MailStore: Sendable {
             try StoredMessage.fetchAll(db, sql: """
                 SELECT message.* FROM message
                 JOIN message_ft ON message_ft.rowid = message.id AND message_ft MATCH ?
+                WHERE message.hiddenByChange IS NULL
                 ORDER BY message.date DESC LIMIT ?
                 """, arguments: [pattern, limit])
         }

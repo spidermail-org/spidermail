@@ -54,7 +54,16 @@ actor FakeIMAPSession: IMAPSession {
 
     // IMAPSession
     func listFolders() async throws -> [RemoteFolder] {
-        folders.keys.sorted().map { RemoteFolder(name: $0, role: $0 == "INBOX" ? .inbox : nil, selectable: true) }
+        folders.keys.sorted().map { name in
+            let role: FolderRole? = switch name {
+            case "INBOX": .inbox
+            case "Archive": .archive
+            case "[Gmail]/All Mail": .all
+            case "Trash": .trash
+            default: nil
+            }
+            return RemoteFolder(name: name, role: role, selectable: true)
+        }
     }
     /// When set, select() suspends briefly so concurrent callers can interleave (as on a real network).
     var selectDelay: Duration?
@@ -80,6 +89,45 @@ actor FakeIMAPSession: IMAPSession {
         rawFetches += 1
         return current.messages[uid]!.raw
     }
+    struct InjectedFailure: Error {}
+    /// Fail the next N calls of setFlag / move.
+    var failFlagCalls = 0
+    var failMoveCalls = 0
+    private(set) var flagCalls = 0
+    private(set) var moveCalls = 0
+    func setFailures(flags: Int = 0, moves: Int = 0) { failFlagCalls = flags; failMoveCalls = moves }
+    func createFolder(_ name: String) { folders[name] = folders[name] ?? Folder() }
+    func subjects(in folder: String) -> [String] { (folders[folder]?.messages.values.map(\.header.subject) ?? []).sorted() }
+    func header(_ uid: UInt32, in folder: String = "INBOX") -> RemoteHeader? { folders[folder]?.messages[uid]?.header }
+
+    func setFlag(_ flag: MailFlag, to value: Bool, uids: [UInt32]) async throws {
+        flagCalls += 1
+        if failFlagCalls > 0 { failFlagCalls -= 1; throw InjectedFailure() }
+        for uid in uids {
+            switch flag {
+            case .seen: folders[selected!]?.messages[uid]?.header.seen = value
+            case .flagged: folders[selected!]?.messages[uid]?.header.flagged = value
+            }
+        }
+        notify(selected!)
+    }
+
+    func move(uids: [UInt32], to folder: String) async throws {
+        moveCalls += 1
+        if failMoveCalls > 0 { failMoveCalls -= 1; throw InjectedFailure() }
+        guard folders[folder] != nil else { throw InjectedFailure() }
+        let source = selected!
+        for uid in uids.sorted() {
+            guard var m = folders[source]?.messages.removeValue(forKey: uid) else { continue }
+            let newUID = folders[folder]!.nextUID
+            folders[folder]!.nextUID += 1
+            m.header.uid = newUID
+            folders[folder]!.messages[newUID] = m
+        }
+        notify(source)
+        notify(folder)
+    }
+
     func watch(folder: String) async throws -> FolderWatch {
         let (changes, continuation) = FolderWatch.makeSignalStream()
         watchers[folder] = continuation

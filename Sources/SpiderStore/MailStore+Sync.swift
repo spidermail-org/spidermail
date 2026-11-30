@@ -178,7 +178,7 @@ extension MailStore {
     public func messages(accountID: String, mailbox: String, limit: Int = 200) throws -> [StoredMessage] {
         try dbQueue.read { db in
             try StoredMessage
-                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox)
+                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && Column("hiddenByChange") == nil)
                 .order(Column("date").desc, Column("uid").desc)
                 .limit(limit)
                 .fetchAll(db)
@@ -196,7 +196,8 @@ extension MailStore {
     public func unreadCount(accountID: String, mailbox: String) throws -> Int {
         try dbQueue.read { db in
             try StoredMessage
-                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && Column("seen") == false)
+                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && Column("seen") == false
+                        && Column("hiddenByChange") == nil)
                 .fetchCount(db)
         }
     }

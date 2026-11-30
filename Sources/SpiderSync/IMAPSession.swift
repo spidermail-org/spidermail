@@ -22,8 +22,29 @@ public struct ServerEndpoint: Sendable, Equatable, Codable {
     }
 }
 
+public enum MailFlag: String, Sendable {
+    case seen, flagged
+}
+
 public enum FolderRole: String, Sendable, Codable, CaseIterable {
     case inbox, sent, drafts, trash, junk, archive, flagged, all
+
+    /// Fallback for servers without SPECIAL-USE: well-known folder names, matched on the last
+    /// path component, case-insensitively ("INBOX.Trash", "[Gmail]/Spam", "Deleted Items").
+    public static func guess(fromName name: String, delimiter: String? = nil) -> FolderRole? {
+        let separators = CharacterSet(charactersIn: (delimiter ?? "") + "/.")
+        let leaf = name.components(separatedBy: separators).last?.lowercased() ?? name.lowercased()
+        if name.uppercased() == "INBOX" { return .inbox }
+        switch leaf {
+        case "sent", "sent messages", "sent items", "sent mail": return .sent
+        case "drafts", "draft": return .drafts
+        case "trash", "deleted messages", "deleted items", "bin": return .trash
+        case "junk", "spam", "junk e-mail", "junk email", "bulk mail": return .junk
+        case "archive", "archives": return .archive
+        case "all mail": return .all
+        default: return nil
+        }
+    }
 }
 
 public struct RemoteFolder: Sendable, Equatable {
@@ -115,6 +136,11 @@ public protocol IMAPSession: Sendable {
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
     /// Full RFC 822 source of one message, without setting \Seen.
     func fetchRawMessage(uid: UInt32) async throws -> Data
+    /// Sets or clears a flag on messages in the selected folder. Idempotent, safe to retry.
+    func setFlag(_ flag: MailFlag, to value: Bool, uids: [UInt32]) async throws
+    /// Moves messages from the selected folder. NOT idempotent: a failure may leave the move
+    /// partly done, so callers must not retry blindly.
+    func move(uids: [UInt32], to folder: String) async throws
     /// Push notifications for one folder (IMAP IDLE on a separate connection). The stream
     /// yields a bare "something changed" signal; the caller re-syncs to find out what.
     func watch(folder: String) async throws -> FolderWatch

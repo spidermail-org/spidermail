@@ -7,7 +7,8 @@ import SwiftMail
 ///
 /// The store is the only read model for the UI: sync writes to it, views read from it.
 /// M1 scope: folder list, new mail, flag changes, server-side deletions, UIDVALIDITY resets,
-/// on-demand bodies, IDLE push. Not yet: CONDSTORE/QRESYNC fast paths, outbox for local changes.
+/// on-demand bodies, IDLE push, outbox for local changes (AccountSyncer+Outbox.swift).
+/// Not yet: CONDSTORE/QRESYNC fast paths.
 ///
 /// IMAP commands act on whichever folder is selected on the connection, and actors are
 /// re-entrant at every `await`. Every operation that talks to the server therefore runs
@@ -83,9 +84,11 @@ public actor AccountSyncer {
             let remote = try await session.fetchFlags(uids: UInt32(low)...UInt32(high))
             let remoteUIDs = Set(remote.map { Int64($0.uid) })
             report.deleted = try store.deleteMessages(accountID: accountID, mailbox: name, uids: local.subtracting(remoteUIDs))
-            report.flagChanges = try store.applyFlags(accountID: accountID, mailbox: name, remote.map {
-                FlagState(uid: Int64($0.uid), seen: $0.seen, flagged: $0.flagged, answered: $0.answered)
-            })
+            // Messages with a queued flag change keep their local state until the change is sent.
+            let shielded = try store.uidsWithPendingFlagChanges(accountID: accountID, mailbox: name)
+            report.flagChanges = try store.applyFlags(accountID: accountID, mailbox: name, remote
+                .filter { !shielded.contains(Int64($0.uid)) }
+                .map { FlagState(uid: Int64($0.uid), seen: $0.seen, flagged: $0.flagged, answered: $0.answered) })
         }
 
         // 2. New mail: everything above the highest UID we hold, or the newest window on first sync.
@@ -195,7 +198,7 @@ public actor AccountSyncer {
 
     /// Runs `operation` with the IMAP session to itself (FIFO). Not re-entrant: never call
     /// `exclusive` from inside an operation.
-    private func exclusive<T>(_ operation: () async throws -> T) async throws -> T {
+    func exclusive<T>(_ operation: () async throws -> T) async throws -> T {
         if sessionBusy {
             await withCheckedContinuation { sessionWaiters.append($0) }
         } else {
@@ -207,7 +210,7 @@ public actor AccountSyncer {
         return try await operation()
     }
 
-    private func select(_ name: String) async throws -> FolderStatus {
+    func select(_ name: String) async throws -> FolderStatus {
         let status = try await session.select(name)
         selectedFolder = name
         return status

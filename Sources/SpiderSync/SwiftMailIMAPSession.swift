@@ -36,7 +36,7 @@ public final class SwiftMailIMAPSession: IMAPSession {
         if a.contains(.archive) { return .archive }
         if a.contains(.flagged) { return .flagged }
         if a.contains(.all) { return .all }
-        return nil
+        return FolderRole.guess(fromName: info.name, delimiter: info.hierarchyDelimiter)
     }
 
     public func select(_ folder: String) async throws -> FolderStatus {
@@ -79,6 +79,21 @@ public final class SwiftMailIMAPSession: IMAPSession {
 
     public func fetchRawMessage(uid: UInt32) async throws -> Data {
         try await server.fetchRawMessage(identifier: UID(uid), timeoutSeconds: 60)
+    }
+
+    public func setFlag(_ flag: MailFlag, to value: Bool, uids: [UInt32]) async throws {
+        guard !uids.isEmpty else { return }
+        try await server.store(
+            flags: [flag == .seen ? .seen : .flagged],
+            on: UIDSet(uids.map { UID($0) }),
+            operation: value ? .add : .remove
+        )
+    }
+
+    public func move(uids: [UInt32], to folder: String) async throws {
+        guard !uids.isEmpty else { return }
+        // MOVE where supported, otherwise COPY + \Deleted + EXPUNGE (SwiftMail's fallback).
+        try await server.move(messages: UIDSet(uids.map { UID($0) }), to: folder)
     }
 
     public func watch(folder: String) async throws -> FolderWatch {
