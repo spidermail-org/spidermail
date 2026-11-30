@@ -178,3 +178,38 @@ import Testing
         #expect(FolderRole.guess(fromName: "Projects/Trash talk") == nil)
     }
 }
+
+/// What the MCP server relies on: a change queued by another process (a second connection to
+/// the same encrypted file, with a session that cannot reach a server) is noticed and sent by
+/// the process that syncs.
+@Suite struct CrossProcessOutboxTests {
+    @Test func changeQueuedByAnotherConnectionIsSentByTheEngine() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-xproc-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("mail.sqlite").path
+        let key = Data.randomStoreKey()
+        let engineStore = try MailStore(path: path, key: key)
+        let server = FakeIMAPSession()
+        for i in 1...3 { await server.deliver("Message \(i)") }
+        try await server.createFolder("Archive")
+        let engine = AccountSyncer(accountID: "acct", store: engineStore, session: server)
+        try await engine.syncFolderList()
+        _ = try await engine.syncFolder("INBOX")
+        let before = try engineStore.dataVersion()
+
+        // "The MCP process": its own connection, no network.
+        let agentStore = try MailStore(path: path, key: key)
+        let agent = AccountSyncer(accountID: "acct", store: agentStore, session: OfflineIMAPSession())
+        _ = try await agent.perform(.archive, mailbox: "INBOX", uids: [2], undoWindow: 0)
+        _ = try await agent.perform(.flag(true), mailbox: "INBOX", uids: [1])
+        await #expect(throws: OfflineIMAPSession.Offline.self) { _ = try await agent.syncFolder("INBOX") }
+
+        #expect(try engineStore.dataVersion() != before)          // the engine can tell something changed
+        #expect(try engineStore.dataVersion() == engineStore.dataVersion())   // and its own reads do not change it
+        let result = try await engine.flushOutbox()
+        #expect(result.sent == 2)
+        #expect(await server.subjects(in: "Archive") == ["Message 2"])
+        #expect(await server.header(1)?.flagged == true)
+        #expect(try agentStore.pendingChanges(accountID: "acct").isEmpty)
+    }
+}

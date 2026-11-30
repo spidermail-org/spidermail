@@ -68,6 +68,9 @@ public final class MailStore: Sendable {
     public init(path: String, key: Data) throws {
         precondition(key.count == 32, "MailStore key must be 32 bytes")
         var config = Configuration()
+        // The MCP server process reads and queues changes while the app syncs: wait for the
+        // other process's short write instead of failing with SQLITE_BUSY.
+        config.busyMode = .timeout(5)
         config.prepareDatabase { db in
             // Raw 256-bit key, skips SQLCipher's PBKDF2 (the key is already random, not a password).
             try db.execute(sql: "PRAGMA key = \"x'\(key.hexString)'\"")
@@ -112,6 +115,7 @@ public final class MailStore: Sendable {
         registerSnoozeMigration(&m)   // v10, MailStore+Snooze.swift
         registerSearchMigration(&m)   // v11, MailStore+Search.swift
         registerImageSenderMigration(&m) // v12, MailStore+ImageSenders.swift
+        registerAgentMigration(&m)    // v13, MailStore+Agent.swift
         return m
     }
 

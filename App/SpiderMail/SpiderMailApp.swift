@@ -142,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 enum Launcher {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--tui") { TerminalApp.run() }
+        if CommandLine.arguments.contains("--mcp") { MCPApp.run() }
         SpiderMailApp.main()
     }
 }
@@ -177,6 +178,10 @@ struct SpiderMailApp: App {
             NetworkActivityView().environment(model)
         }
 
+        Window("Agent Activity", id: "agents") {
+            AgentActivityView().environment(model)
+        }
+
         WindowGroup("New Message", id: "compose", for: Int64.self) { $draftID in
             if let draftID {
                 ComposeView(draftID: draftID).environment(model)
@@ -192,6 +197,7 @@ struct NetworkActivityCommand: Commands {
         CommandGroup(after: .windowArrangement) {
             Button("Network Activity") { openWindow(id: "network") }
                 .keyboardShortcut("n", modifiers: [.option, .command])
+            Button("Agent Activity") { openWindow(id: "agents") }
         }
     }
 }

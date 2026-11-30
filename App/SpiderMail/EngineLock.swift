@@ -20,4 +20,11 @@ final class EngineLock {
     }
 
     deinit { close(fd) }
+
+    /// Whether another Spider Mail process (the window app or the terminal client) is syncing.
+    static var isHeldElsewhere: Bool {
+        guard let probe = acquire() else { return true }
+        _ = probe  // released when it goes out of scope
+        return false
+    }
 }

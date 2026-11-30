@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "SpiderSync", targets: ["SpiderSync"]),
         .library(name: "SpiderAI", targets: ["SpiderAI"]),
         .library(name: "SpiderTUI", targets: ["SpiderTUI"]),
+        .library(name: "SpiderMCP", targets: ["SpiderMCP"]),
         .executable(name: "spider-spike", targets: ["SpiderSpike"]),
     ],
     dependencies: [
@@ -50,6 +51,9 @@ let package = Package(
         // Terminal UI building blocks (text width, frames, keys, raw mode). No mail logic; the app
         // draws its terminal client with these (`Spider Mail --tui`).
         .target(name: "SpiderTUI"),
+        // MCP server for AI agents (`Spider Mail --mcp`): protocol layer plus the mail tools.
+        // Reads the store and queues changes in the outbox; it never opens a network connection.
+        .target(name: "SpiderMCP", dependencies: ["SpiderStore", "SpiderSync", "SpiderPrivacy"]),
         // CLI: sync a real or test account into a throwaway encrypted store and report.
         .executableTarget(
             name: "SpiderSpike",
@@ -60,6 +64,7 @@ let package = Package(
         .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderStore"]),
         .testTarget(name: "SpiderAITests", dependencies: ["SpiderAI", "SpiderSync", "SpiderStore"]),
         .testTarget(name: "SpiderTUITests", dependencies: ["SpiderTUI"]),
+        .testTarget(name: "SpiderMCPTests", dependencies: ["SpiderMCP", "SpiderStore", "SpiderSync"]),
         .testTarget(
             name: "SpiderIntegrationTests",
             dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]

@@ -316,6 +316,51 @@ final class AppModel {
         let ledger = NetworkLedger(store: store)
         self.ledger = ledger
         BrowserHandoff.ledger = ledger
+        watchExternalChanges()
+    }
+
+    // MARK: Changes made by the MCP server (another process)
+
+    private var externalWatch: Task<Void, Never>?
+    /// What agents did through the MCP server, newest first (for the Agent Activity window).
+    private(set) var agentActions: [AgentAction] = []
+
+    func reloadAgentActions() { agentActions = (try? store?.agentActions()) ?? [] }
+    func clearAgentActions() { try? store?.clearAgentActions(); reloadAgentActions() }
+
+    /// The MCP server process reads the store and queues changes, but has no connection to the
+    /// mail server. SQLite's data version tells us when another process wrote something; then we
+    /// download the bodies it asked for, send what it queued and refresh what is on screen.
+    private func watchExternalChanges() {
+        guard externalWatch == nil, let store else { return }
+        reloadAgentActions()
+        externalWatch = Task { [weak self] in
+            var seen = (try? store.dataVersion()) ?? 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, let version = try? store.dataVersion(), version != seen else { continue }
+                seen = version
+                await self.handleExternalChange()
+            }
+        }
+    }
+
+    private func handleExternalChange() async {
+        guard let store else { return }
+        for rowID in (try? store.pendingBodyRequests()) ?? [] {
+            if let message = try? store.messages(rowIDs: [rowID]).first, let syncer = syncer(message.accountID) {
+                _ = try? await syncer.body(mailbox: message.mailbox, uid: message.uid)
+            }
+            try? store.clearBodyRequest(messageRowID: rowID)
+        }
+        for account in accounts where runtimes[account.id] != nil {
+            scheduleFlush(account.id, after: 0)                                        // flags: at once
+            scheduleFlush(account.id, after: AccountSyncer.defaultUndoWindow + 0.5)    // moves: after their undo window
+        }
+        reloadMessages()
+        reloadDrafts()
+        reloadAgentActions()
+        debugLog("external change: \(agentActions.first.map { "\($0.client) \($0.tool)" } ?? "none logged")")
     }
 
     private func connect(_ config: AccountConfig, credential: MailCredential) async throws {

@@ -57,3 +57,5 @@ targets:
         product: SpiderAI
       - package: SpiderKit
         product: SpiderTUI
+      - package: SpiderKit
+        product: SpiderMCP

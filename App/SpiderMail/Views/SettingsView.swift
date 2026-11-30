@@ -39,6 +39,7 @@ struct SettingsView: View {
                 Text("Their images load automatically only when your mail provider confirms the message is really from them. Tracking pixels are removed either way.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            AgentSettingsSection()
             TerminalSettingsSection()
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)
@@ -184,6 +185,41 @@ private struct TerminalSettingsSection: View {
             }
             Text("Then type spider. Only one of the app and the terminal can sync at a time, so quit this window first. Press ? in the terminal for keys.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings > Agents: the MCP server. Off by default.
+private struct AgentSettingsSection: View {
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage(AgentSettings.readKey) private var allowRead = false
+    @AppStorage(AgentSettings.changesKey) private var allowChanges = false
+    @State private var copied = false
+
+    var command: String { "claude mcp add spider-mail -- \"\(Bundle.main.executablePath ?? "")\" --mcp" }
+
+    var body: some View {
+        Section("Agents (MCP)") {
+            Toggle("Let AI agents on this Mac read my mail", isOn: $allowRead)
+            Toggle("Also let them archive, trash, flag, mark read and write drafts", isOn: $allowChanges)
+                .disabled(!allowRead)
+            Text("Agents such as Claude Code connect through Spider Mail's built-in MCP server. They can never send mail or delete permanently: drafts wait for you, and changes go through the same queue as your own, so you can move things back. What an agent reads is passed to that agent's AI provider under its terms.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(command).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(2)
+                Spacer()
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                    copied = true
+                }
+            }
+            HStack {
+                Text("Run that once in Terminal to connect Claude Code. Other MCP clients: use the same program with --mcp.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Agent Activity…") { openWindow(id: "agents") }
+            }
         }
     }
 }
