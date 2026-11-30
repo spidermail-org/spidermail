@@ -1,0 +1,161 @@
+import Foundation
+import SpiderPrivacy
+import SpiderStore
+import SwiftMail
+
+/// Keeps one account's local store in step with its IMAP server.
+///
+/// The store is the only read model for the UI: sync writes to it, views read from it.
+/// M1 scope: folder list, new mail, flag changes, server-side deletions, UIDVALIDITY resets,
+/// on-demand bodies. Not yet: CONDSTORE/QRESYNC fast paths, IDLE loop, outbox for local changes.
+public actor AccountSyncer {
+    public let accountID: String
+    let store: MailStore
+    let session: any IMAPSession
+    let pipeline: MailHTMLPipeline
+    let initialWindow: Int
+    private var selectedFolder: String?
+
+    public init(
+        accountID: String, store: MailStore, session: any IMAPSession,
+        pipeline: MailHTMLPipeline = MailHTMLPipeline(), initialWindow: Int = 200
+    ) {
+        self.accountID = accountID
+        self.store = store
+        self.session = session
+        self.pipeline = pipeline
+        self.initialWindow = initialWindow
+    }
+
+    public struct FolderReport: Sendable, Equatable {
+        public var folder: String
+        public var added = 0
+        public var flagChanges = 0
+        public var deleted = 0
+        public var wasReset = false
+    }
+
+    public enum SyncError: Error, Equatable {
+        case unknownFolder(String)
+        case unknownMessage(uid: Int64)
+    }
+
+    // MARK: Folders
+
+    @discardableResult
+    public func syncFolderList() async throws -> [StoredFolder] {
+        let remote = try await session.listFolders()
+        try store.upsertFolders(remote.map {
+            StoredFolder(accountID: accountID, name: $0.name, role: $0.role?.rawValue, selectable: $0.selectable)
+        })
+        return try store.folders(accountID: accountID)
+    }
+
+    // MARK: Messages
+
+    public func syncFolder(_ name: String) async throws -> FolderReport {
+        guard var folder = try store.folder(accountID: accountID, name: name) else { throw SyncError.unknownFolder(name) }
+        var report = FolderReport(folder: name)
+        let status = try await select(name)
+
+        if let known = folder.uidValidity, known != Int64(status.uidValidity) {
+            // The server renumbered the folder: every local UID is meaningless now.
+            try store.resetFolder(accountID: accountID, name: name)
+            folder = try store.folder(accountID: accountID, name: name) ?? folder
+            report.wasReset = true
+        }
+
+        let local = try store.uids(accountID: accountID, mailbox: name)
+
+        // 1. Reconcile what we already have: flags, and UIDs that vanished on the server.
+        if let low = local.min(), let high = local.max() {
+            let remote = try await session.fetchFlags(uids: UInt32(low)...UInt32(high))
+            let remoteUIDs = Set(remote.map { Int64($0.uid) })
+            report.deleted = try store.deleteMessages(accountID: accountID, mailbox: name, uids: local.subtracting(remoteUIDs))
+            report.flagChanges = try store.applyFlags(accountID: accountID, mailbox: name, remote.map {
+                FlagState(uid: Int64($0.uid), seen: $0.seen, flagged: $0.flagged, answered: $0.answered)
+            })
+        }
+
+        // 2. New mail: everything above the highest UID we hold, or the newest window on first sync.
+        let headers: [RemoteHeader]
+        if let high = local.max() {
+            let from = UInt32(high) + 1
+            // uidNext == 0 means the server did not report it; ask for everything above `from`.
+            let to = status.uidNext == 0 ? UInt32.max : status.uidNext &- 1
+            headers = from <= to ? try await session.fetchHeaders(uids: from...to) : []
+        } else {
+            headers = try await session.fetchNewestHeaders(count: initialWindow, messageCount: status.messageCount)
+        }
+        let fresh = headers.filter { !local.contains(Int64($0.uid)) }
+        try store.upsert(fresh.map { stored($0, mailbox: name) })
+        report.added = fresh.count
+
+        folder.uidValidity = Int64(status.uidValidity)
+        folder.uidNext = Int64(status.uidNext)
+        folder.highestModSeq = status.highestModSeq.map { Int64(clamping: $0) }
+        folder.messageCount = Int64(status.messageCount)
+        folder.lastSyncedAt = Date()
+        try store.saveFolder(folder)
+        return report
+    }
+
+    func stored(_ h: RemoteHeader, mailbox: String) -> StoredMessage {
+        StoredMessage(
+            accountID: accountID, mailbox: mailbox, uid: Int64(h.uid), messageID: h.messageID,
+            subject: h.subject, fromName: h.fromName, fromAddress: h.fromAddress, date: h.date, snippet: "",
+            seen: h.seen, flagged: h.flagged, answered: h.answered, size: h.size.map(Int64.init),
+            inReplyTo: h.inReplyTo, listUnsubscribe: h.listUnsubscribe
+        )
+    }
+
+    // MARK: Bodies
+
+    /// Returns the cached body, or downloads it (without marking it read), runs it through the
+    /// privacy pipeline with remote content blocked, and caches it in the encrypted store.
+    public func body(mailbox: String, uid: Int64) async throws -> StoredBody {
+        guard let message = try store.message(accountID: accountID, mailbox: mailbox, uid: uid), let rowID = message.id
+        else { throw SyncError.unknownMessage(uid: uid) }
+        if let cached = try store.body(messageRowID: rowID) { return cached }
+
+        _ = try await select(mailbox)
+        let raw = try await session.fetchRawMessage(uid: UInt32(uid))
+        let body = try Self.render(raw: raw, messageRowID: rowID, pipeline: pipeline, allowRemoteContent: false)
+        try store.saveBody(body)
+        try store.setSnippet(messageRowID: rowID, Self.snippet(text: body.text, html: body.html))
+        return body
+    }
+
+    /// Parses raw RFC 822 and builds a safe body. Also used to re-render with remote content
+    /// allowed ("Load Images") from the stored raw source, without touching the network.
+    public static func render(raw: Data, messageRowID: Int64, pipeline: MailHTMLPipeline, allowRemoteContent: Bool) throws -> StoredBody {
+        let parsed = try EMLParser.parse(raw)
+        var html: String?
+        var trackers = 0, blocked = 0
+        if let source = parsed.htmlBody {
+            let result = try pipeline.process(html: source, allowRemoteContent: allowRemoteContent)
+            html = result.html
+            trackers = result.removedTrackers.count
+            blocked = result.blockedRemoteCount
+        }
+        let names = parsed.attachments
+            .filter { $0.contentType.lowercased() != "message/rfc822" }
+            .map { $0.filename ?? $0.suggestedFilename }
+        return StoredBody(
+            messageRowID: messageRowID, raw: raw, text: parsed.textBody, html: html,
+            trackersRemoved: trackers, remoteBlocked: blocked, attachmentNames: names
+        )
+    }
+
+    static func snippet(text: String?, html: String?) -> String {
+        let source = text ?? html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        let collapsed = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(collapsed.prefix(200))
+    }
+
+    private func select(_ name: String) async throws -> FolderStatus {
+        let status = try await session.select(name)
+        selectedFolder = name
+        return status
+    }
+}

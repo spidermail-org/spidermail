@@ -2,7 +2,7 @@ import Foundation
 import GRDB
 import Security
 
-/// A message as stored locally. M0 keeps only what the list view and search need.
+/// A message as stored locally: what the list view and search need. Bodies live in `message_body`.
 public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "message"
 
@@ -16,10 +16,19 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
     public var fromAddress: String
     public var date: Date?
     public var snippet: String
+    // v2
+    public var seen: Bool
+    public var flagged: Bool
+    public var answered: Bool
+    public var size: Int64?
+    public var inReplyTo: String?
+    public var listUnsubscribe: String?
 
     public init(
         id: Int64? = nil, accountID: String, mailbox: String, uid: Int64, messageID: String?,
-        subject: String, fromName: String, fromAddress: String, date: Date?, snippet: String
+        subject: String, fromName: String, fromAddress: String, date: Date?, snippet: String,
+        seen: Bool = false, flagged: Bool = false, answered: Bool = false,
+        size: Int64? = nil, inReplyTo: String? = nil, listUnsubscribe: String? = nil
     ) {
         self.id = id
         self.accountID = accountID
@@ -31,6 +40,12 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
         self.fromAddress = fromAddress
         self.date = date
         self.snippet = snippet
+        self.seen = seen
+        self.flagged = flagged
+        self.answered = answered
+        self.size = size
+        self.inReplyTo = inReplyTo
+        self.listUnsubscribe = listUnsubscribe
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
@@ -78,6 +93,7 @@ public final class MailStore: Sendable {
                 t.column("snippet")
             }
         }
+        registerSyncMigration(&m)  // v2, MailStore+Sync.swift
         return m
     }
 

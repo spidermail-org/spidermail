@@ -1,0 +1,57 @@
+import Foundation
+import SpiderStore
+import SpiderSync
+import SwiftMail
+import Testing
+
+/// AccountSyncer + SwiftMailIMAPSession against the local GreenMail server.
+/// Skipped unless SPIDER_GREENMAIL=1 (see SwiftMailGreenMailTests).
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["SPIDER_GREENMAIL"] == "1"), .serialized)
+struct AccountSyncerGreenMailTests {
+    let endpoint = ServerEndpoint(host: "127.0.0.1", port: 3143, security: .plainText)
+    let user = "alice@spider.test"
+
+    func tempStore() throws -> MailStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-it-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+    }
+
+    func send(_ subject: String, html: String) async throws {
+        let smtp = SMTPServer(host: "127.0.0.1", port: 3025, transportSecurity: .plainText)
+        try await smtp.connect()
+        try await smtp.login(username: user, password: "alice")
+        _ = try await smtp.sendEmail(Email(
+            sender: EmailAddress(name: "Papier Weekly", address: "news@papier.example"),
+            recipients: [EmailAddress(address: user)],
+            subject: subject, textBody: "Plain \(subject)", htmlBody: html
+        ))
+        try await smtp.disconnect()
+    }
+
+    @Test func syncNewMailBodyAndKeepUnread() async throws {
+        let store = try tempStore()
+        let session = try await SwiftMailIMAPSession.connect(endpoint: endpoint, username: user, password: "alice")
+        let syncer = AccountSyncer(accountID: user, store: store, session: session, initialWindow: 20)
+        try await syncer.syncFolderList()
+        _ = try await syncer.syncFolder("INBOX")
+
+        let subject = "Sync probe \(UUID().uuidString.prefix(8))"
+        try await send(subject, html: #"<p>Hello</p><img src="https://t.yesware.com/t/1" width="1" height="1">"#)
+        // Other suites share this inbox and may deliver concurrently, so expect "at least ours".
+        let report = try await syncer.syncFolder("INBOX")
+        #expect(report.added >= 1)
+
+        let message = try #require(try store.messages(accountID: user, mailbox: "INBOX", limit: 50).first { $0.subject == subject })
+        #expect(message.seen == false)
+
+        let body = try await syncer.body(mailbox: "INBOX", uid: message.uid)
+        #expect(body.trackersRemoved == 1)
+        #expect(body.html?.contains("yesware") == false)
+
+        // Fetching the body must not have set \Seen on the server.
+        _ = try await syncer.syncFolder("INBOX")
+        #expect(try store.message(accountID: user, mailbox: "INBOX", uid: message.uid)?.seen == false)
+        await session.disconnect()
+    }
+}

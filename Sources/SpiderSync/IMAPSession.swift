@@ -1,0 +1,119 @@
+import Foundation
+
+// Our own view of an IMAP account. Sync code and the app only see these types, never
+// SwiftMail's, so the library can be forked or replaced and sync logic can be tested
+// against a fake session.
+
+public enum TransportSecurity: String, Sendable, Codable {
+    case implicitTLS   // e.g. IMAPS 993, SMTPS 465
+    case startTLS      // e.g. IMAP 143 / submission 587 upgraded with STARTTLS
+    case plainText     // local test servers only
+}
+
+public struct ServerEndpoint: Sendable, Equatable, Codable {
+    public var host: String
+    public var port: Int
+    public var security: TransportSecurity
+
+    public init(host: String, port: Int, security: TransportSecurity) {
+        self.host = host
+        self.port = port
+        self.security = security
+    }
+}
+
+public enum FolderRole: String, Sendable, Codable, CaseIterable {
+    case inbox, sent, drafts, trash, junk, archive, flagged, all
+}
+
+public struct RemoteFolder: Sendable, Equatable {
+    public var name: String
+    public var role: FolderRole?
+    public var selectable: Bool
+
+    public init(name: String, role: FolderRole?, selectable: Bool) {
+        self.name = name
+        self.role = role
+        self.selectable = selectable
+    }
+}
+
+/// What SELECT tells us about a folder.
+public struct FolderStatus: Sendable, Equatable {
+    public var uidValidity: UInt32
+    public var uidNext: UInt32
+    public var messageCount: Int
+    public var highestModSeq: UInt64?
+
+    public init(uidValidity: UInt32, uidNext: UInt32, messageCount: Int, highestModSeq: UInt64?) {
+        self.uidValidity = uidValidity
+        self.uidNext = uidNext
+        self.messageCount = messageCount
+        self.highestModSeq = highestModSeq
+    }
+}
+
+public struct RemoteHeader: Sendable, Equatable {
+    public var uid: UInt32
+    public var messageID: String?
+    public var inReplyTo: String?
+    public var subject: String
+    public var fromName: String
+    public var fromAddress: String
+    public var date: Date?
+    public var seen: Bool
+    public var flagged: Bool
+    public var answered: Bool
+    public var size: Int?
+    public var listUnsubscribe: String?
+
+    public init(
+        uid: UInt32, messageID: String? = nil, inReplyTo: String? = nil, subject: String,
+        fromName: String, fromAddress: String, date: Date?, seen: Bool = false, flagged: Bool = false,
+        answered: Bool = false, size: Int? = nil, listUnsubscribe: String? = nil
+    ) {
+        self.uid = uid
+        self.messageID = messageID
+        self.inReplyTo = inReplyTo
+        self.subject = subject
+        self.fromName = fromName
+        self.fromAddress = fromAddress
+        self.date = date
+        self.seen = seen
+        self.flagged = flagged
+        self.answered = answered
+        self.size = size
+        self.listUnsubscribe = listUnsubscribe
+    }
+}
+
+public struct RemoteFlags: Sendable, Equatable {
+    public var uid: UInt32
+    public var seen: Bool
+    public var flagged: Bool
+    public var answered: Bool
+
+    public init(uid: UInt32, seen: Bool, flagged: Bool, answered: Bool) {
+        self.uid = uid
+        self.seen = seen
+        self.flagged = flagged
+        self.answered = answered
+    }
+}
+
+/// One authenticated IMAP connection. Implementations must never mark mail as read
+/// as a side effect of fetching (use BODY.PEEK).
+public protocol IMAPSession: Sendable {
+    func listFolders() async throws -> [RemoteFolder]
+    /// Selects a folder (read-write) and reports its state; later calls act on it.
+    func select(_ folder: String) async throws -> FolderStatus
+    /// Headers for the newest `count` messages of the selected folder.
+    func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader]
+    /// Headers for a UID range of the selected folder (missing UIDs are skipped by the server).
+    func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader]
+    /// Flags for every message in a UID range: also tells us which UIDs still exist.
+    func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
+    /// Full RFC 822 source of one message, without setting \Seen.
+    func fetchRawMessage(uid: UInt32) async throws -> Data
+    func disconnect() async
+}

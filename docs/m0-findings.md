@@ -60,7 +60,7 @@
 - Known limits: CSS `url()` handling is still regex-based inside CSS text (fine for `url()`; `image-set()` and escaped URLs not handled). WebKit content rule lists must still block all network loads as the second layer.
 - Test lesson: a bare `<td>` outside `<table>` is dropped by HTML5 parsing, which made one assertion pass for the wrong reason. Test fixtures need valid structure.
 
-## Still open in M0
+## Still open in M0 (M1 started 2026-11-30: SwiftMail-based sync engine in SpiderSync, see CLAUDE.md)
 1. **Real providers** with an app password (see Spike 4 instructions), now through SwiftMail.
 4. **Real providers**: run the spike against your own Gmail / iCloud / Fastmail with an app password. You do this yourself; credentials only go through environment variables:
    ```

@@ -4,20 +4,18 @@ import PackageDescription
 
 let package = Package(
     name: "SpiderMail",
-    platforms: [.macOS(.v15)],  // swift-nio-imap requires macOS 15
+    platforms: [.macOS(.v15)],  // SwiftMail / swift-nio-imap require macOS 15
     products: [
         .library(name: "SpiderPrivacy", targets: ["SpiderPrivacy"]),
         .library(name: "SpiderStore", targets: ["SpiderStore"]),
-        .library(name: "SpiderIMAP", targets: ["SpiderIMAP"]),
+        .library(name: "SpiderSync", targets: ["SpiderSync"]),
         .executable(name: "spider-spike", targets: ["SpiderSpike"]),
     ],
     dependencies: [
         .package(path: "Vendor/GRDB"),  // GRDB 7.12.1 built against SQLCipher 4.20.0
-        // Pinned to the commit SwiftMail pins (SPM cannot mix a version and a revision of one package).
-        .package(url: "https://github.com/apple/swift-nio-imap", revision: "14ad3887dab9ca5aba38ee0ace18fddf40e9491f"),
-        // SwiftMail 1.18.0 (BSD-2-Clause): MIME parsing (and IMAP/SMTP, under evaluation).
+        // SwiftMail 1.18.0 (BSD-2-Clause): IMAP, SMTP and MIME. Pinned by commit because it pins
+        // swift-nio-imap by revision; see CLAUDE.md before bumping.
         .package(url: "https://github.com/Cocoanetics/SwiftMail.git", revision: "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"),
-        .package(url: "https://github.com/apple/swift-nio.git", from: "2.64.0"),
         // SwiftSoup (MIT): HTML parsing for the privacy pipeline.
         .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
     ],
@@ -32,28 +30,25 @@ let package = Package(
             name: "SpiderStore",
             dependencies: [.product(name: "GRDB", package: "GRDB")]
         ),
-        // IMAP access on top of swift-nio-imap's async IMAPCommands layer.
+        // Sync engine and our IMAP facade; SwiftMail only appears behind IMAPSession.
         .target(
-            name: "SpiderIMAP",
+            name: "SpiderSync",
             dependencies: [
-                .product(name: "IMAPCommands", package: "swift-nio-imap"),
-                .product(name: "NIOIMAP", package: "swift-nio-imap"),
-                .product(name: "NIOCore", package: "swift-nio"),
-            ],
-            swiftSettings: [.enableUpcomingFeature("NonisolatedNonsendingByDefault")]
+                "SpiderStore", "SpiderPrivacy",
+                .product(name: "SwiftMail", package: "SwiftMail"),
+            ]
         ),
-        // M0 spike: IMAP -> encrypted store -> search, end to end, from the command line.
+        // CLI: sync a real or test account into a throwaway encrypted store and report.
         .executableTarget(
             name: "SpiderSpike",
-            dependencies: ["SpiderIMAP", "SpiderStore", "SpiderPrivacy"],
-            swiftSettings: [.enableUpcomingFeature("NonisolatedNonsendingByDefault")]
+            dependencies: ["SpiderSync", "SpiderStore", "SpiderPrivacy"]
         ),
         .testTarget(name: "SpiderPrivacyTests", dependencies: ["SpiderPrivacy"]),
         .testTarget(name: "SpiderStoreTests", dependencies: ["SpiderStore"]),
-        .testTarget(name: "SpiderIMAPTests", dependencies: ["SpiderIMAP"]),
+        .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderStore"]),
         .testTarget(
             name: "SpiderIntegrationTests",
-            dependencies: [.product(name: "SwiftMail", package: "SwiftMail")]
+            dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]
         ),
         .testTarget(
             name: "SpiderMIMEEvalTests",

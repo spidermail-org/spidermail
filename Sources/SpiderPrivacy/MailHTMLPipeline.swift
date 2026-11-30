@@ -227,6 +227,13 @@ public struct MailHTMLPipeline: Sendable {
         return (out, trackers, blocked)
     }
 
+    /// Visible text of an HTML body (for previews and search), with scripts and styles ignored.
+    public static func plainText(fromHTML html: String) throws -> String {
+        let doc = try SwiftSoup.parse(html)
+        try doc.select("script, style, head, title").remove()
+        return try doc.text()
+    }
+
     // MARK: - 4. Links
 
     func cleanLinks(_ doc: Document, _ state: inout State) throws {

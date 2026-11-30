@@ -1,0 +1,124 @@
+import Foundation
+import SwiftMail
+
+/// `IMAPSession` on top of SwiftMail's `IMAPServer`. The only file in SpiderSync that
+/// imports SwiftMail's IMAP types.
+public final class SwiftMailIMAPSession: IMAPSession {
+    let server: IMAPServer
+
+    private init(server: IMAPServer) { self.server = server }
+
+    /// Connects and logs in with a password (or app password).
+    public static func connect(endpoint: ServerEndpoint, username: String, password: String) async throws -> SwiftMailIMAPSession {
+        let server = IMAPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
+        try await server.connect()
+        try await server.login(username: username, password: password)
+        return SwiftMailIMAPSession(server: server)
+    }
+
+    public func listFolders() async throws -> [RemoteFolder] {
+        try await server.listMailboxes().map { info in
+            RemoteFolder(
+                name: info.name,
+                role: Self.role(for: info),
+                selectable: !info.attributes.contains(.noSelect)
+            )
+        }
+    }
+
+    static func role(for info: Mailbox.Info) -> FolderRole? {
+        let a = info.attributes
+        if a.contains(.inbox) || info.name.uppercased() == "INBOX" { return .inbox }
+        if a.contains(.sent) { return .sent }
+        if a.contains(.drafts) { return .drafts }
+        if a.contains(.trash) { return .trash }
+        if a.contains(.junk) { return .junk }
+        if a.contains(.archive) { return .archive }
+        if a.contains(.flagged) { return .flagged }
+        if a.contains(.all) { return .all }
+        return nil
+    }
+
+    public func select(_ folder: String) async throws -> FolderStatus {
+        let s = try await server.selectMailbox(folder)
+        return FolderStatus(
+            uidValidity: s.uidValidity.value,
+            uidNext: s.uidNext.value,
+            messageCount: s.messageCount,
+            highestModSeq: s.highestModificationSequenceValue
+        )
+    }
+
+    static let headerFields = ["List-Unsubscribe", "In-Reply-To"]
+
+    public func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
+        guard messageCount > 0, count > 0 else { return [] }
+        let first = SequenceNumber(max(1, messageCount - count + 1))
+        let last = SequenceNumber(messageCount)
+        return try await server.fetchMessageInfos(sequenceRange: first...last, options: .slim, headerFields: Self.headerFields)
+            .compactMap(Self.header)
+    }
+
+    public func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader] {
+        try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: .slim, headerFields: Self.headerFields)
+            .compactMap(Self.header)
+    }
+
+    public func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
+        try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: .uidFlagsOnly)
+            .compactMap { info in
+                guard let uid = info.uid else { return nil }
+                return RemoteFlags(
+                    uid: uid.value,
+                    seen: info.flags.contains(.seen),
+                    flagged: info.flags.contains(.flagged),
+                    answered: info.flags.contains(.answered)
+                )
+            }
+    }
+
+    public func fetchRawMessage(uid: UInt32) async throws -> Data {
+        try await server.fetchRawMessage(identifier: UID(uid), timeoutSeconds: 60)
+    }
+
+    public func disconnect() async {
+        try? await server.disconnect()
+    }
+
+    static func header(_ info: MessageInfo) -> RemoteHeader? {
+        guard let uid = info.uid else { return nil }
+        var fromName = "", fromAddress = ""
+        if case .mailbox(let address)? = info.fromAddresses.first {
+            fromName = address.name ?? ""
+            fromAddress = address.address
+        }
+        let fields = info.additionalHeaderFields ?? []
+        func field(_ name: String) -> String? {
+            fields.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.value
+        }
+        return RemoteHeader(
+            uid: uid.value,
+            messageID: info.messageId.map { "\($0)" },
+            inReplyTo: info.inReplyTo.map { "\($0)" } ?? field("In-Reply-To"),
+            subject: info.subject ?? "",
+            fromName: fromName,
+            fromAddress: fromAddress,
+            date: info.date ?? info.internalDate,
+            seen: info.flags.contains(.seen),
+            flagged: info.flags.contains(.flagged),
+            answered: info.flags.contains(.answered),
+            size: info.size,
+            listUnsubscribe: field("List-Unsubscribe")
+        )
+    }
+}
+
+extension TransportSecurity {
+    var swiftMail: MailTransportSecurity {
+        switch self {
+        case .implicitTLS: .implicitTLS
+        case .startTLS: .startTLS
+        case .plainText: .plainText
+        }
+    }
+}

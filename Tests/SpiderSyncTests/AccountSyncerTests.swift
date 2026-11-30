@@ -1,0 +1,192 @@
+import Foundation
+import SpiderStore
+import Testing
+@testable import SpiderSync
+
+/// In-memory IMAP server for sync logic tests.
+actor FakeIMAPSession: IMAPSession {
+    struct Folder {
+        var uidValidity: UInt32 = 1
+        var nextUID: UInt32 = 1
+        var messages: [UInt32: (header: RemoteHeader, raw: Data)] = [:]
+    }
+    var folders: [String: Folder] = ["INBOX": Folder()]
+    var selected: String?
+    private(set) var rawFetches = 0
+
+    @discardableResult
+    func deliver(_ subject: String, to folder: String = "INBOX", html: String? = nil, seen: Bool = false) -> UInt32 {
+        var f = folders[folder, default: Folder()]
+        let uid = f.nextUID
+        f.nextUID += 1
+        let header = RemoteHeader(uid: uid, subject: subject, fromName: "Elin", fromAddress: "elin@northwind.example",
+                                  date: Date(timeIntervalSince1970: 1_796_000_000 + Double(uid)), seen: seen)
+        let body = html.map { "Content-Type: text/html; charset=utf-8\r\n\r\n\($0)" } ?? "Content-Type: text/plain\r\n\r\nBody of \(subject)"
+        let raw = Data("From: Elin <elin@northwind.example>\r\nSubject: \(subject)\r\nMIME-Version: 1.0\r\n\(body)\r\n".utf8)
+        f.messages[uid] = (header, raw)
+        folders[folder] = f
+        return uid
+    }
+
+    func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true }
+    func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil }
+
+    /// Simulates a server that renumbers a folder (new UIDVALIDITY, UIDs restart at 1).
+    func renumber(_ folder: String = "INBOX") {
+        guard var f = folders[folder] else { return }
+        let old = f.messages.sorted { $0.key < $1.key }.map(\.value)
+        f.uidValidity += 1
+        f.nextUID = 1
+        f.messages = [:]
+        for var m in old {
+            m.header.uid = f.nextUID
+            f.messages[f.nextUID] = m
+            f.nextUID += 1
+        }
+        folders[folder] = f
+    }
+
+    // IMAPSession
+    func listFolders() async throws -> [RemoteFolder] {
+        folders.keys.sorted().map { RemoteFolder(name: $0, role: $0 == "INBOX" ? .inbox : nil, selectable: true) }
+    }
+    func select(_ folder: String) async throws -> FolderStatus {
+        selected = folder
+        let f = folders[folder]!
+        return FolderStatus(uidValidity: f.uidValidity, uidNext: f.nextUID, messageCount: f.messages.count, highestModSeq: nil)
+    }
+    var current: Folder { folders[selected!]! }
+    func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
+        current.messages.keys.sorted().suffix(count).map { current.messages[$0]!.header }
+    }
+    func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader] {
+        current.messages.filter { uids.contains($0.key) }.map(\.value.header).sorted { $0.uid < $1.uid }
+    }
+    func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
+        try await fetchHeaders(uids: uids).map { RemoteFlags(uid: $0.uid, seen: $0.seen, flagged: $0.flagged, answered: $0.answered) }
+    }
+    func fetchRawMessage(uid: UInt32) async throws -> Data {
+        rawFetches += 1
+        return current.messages[uid]!.raw
+    }
+    func disconnect() async {}
+}
+
+@Suite struct AccountSyncerTests {
+    let store: MailStore
+    let server = FakeIMAPSession()
+
+    init() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-sync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+    }
+
+    func syncer(window: Int = 200) -> AccountSyncer {
+        AccountSyncer(accountID: "acct", store: store, session: server, initialWindow: window)
+    }
+
+    func localUIDs() throws -> [Int64] { try store.uids(accountID: "acct", mailbox: "INBOX").sorted() }
+
+    @Test func folderListGetsRoles() async throws {
+        await server.deliver("x", to: "Receipts")
+        let folders = try await syncer().syncFolderList()
+        #expect(folders.map(\.name) == ["INBOX", "Receipts"])
+        #expect(folders.first?.role == "inbox")
+    }
+
+    @Test func firstSyncTakesNewestWindowThenOnlyNewMail() async throws {
+        for i in 1...10 { await server.deliver("Message \(i)") }
+        let s = syncer(window: 3)
+        try await s.syncFolderList()
+
+        let first = try await s.syncFolder("INBOX")
+        #expect(first.added == 3)
+        #expect(try localUIDs() == [8, 9, 10])
+
+        await server.deliver("Message 11")
+        await server.deliver("Message 12")
+        let second = try await s.syncFolder("INBOX")
+        #expect(second.added == 2)
+        #expect(try localUIDs() == [8, 9, 10, 11, 12])
+
+        let third = try await s.syncFolder("INBOX")
+        #expect(third == .init(folder: "INBOX"))
+    }
+
+    @Test func appliesServerFlagChangesAndDeletions() async throws {
+        for i in 1...4 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        #expect(try store.unreadCount(accountID: "acct", mailbox: "INBOX") == 4)
+
+        await server.setSeen(2)
+        await server.expunge(3)
+        let report = try await s.syncFolder("INBOX")
+        #expect(report.flagChanges == 1)
+        #expect(report.deleted == 1)
+        #expect(try localUIDs() == [1, 2, 4])
+        #expect(try store.unreadCount(accountID: "acct", mailbox: "INBOX") == 2)
+    }
+
+    @Test func uidValidityChangeResetsFolder() async throws {
+        for i in 1...3 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        await server.expunge(1)
+        await server.renumber()  // remaining two become UIDs 1 and 2 under a new UIDVALIDITY
+
+        let report = try await s.syncFolder("INBOX")
+        #expect(report.wasReset)
+        #expect(try localUIDs() == [1, 2])
+        #expect(try store.messages(accountID: "acct", mailbox: "INBOX").map(\.subject).sorted() == ["Message 2", "Message 3"])
+    }
+
+    @Test func bodyGoesThroughPipelineAndIsCached() async throws {
+        let html = #"<p>Autumn issue</p><img src="https://papier.us1.list-manage.com/track/open.php?u=1"><img src="https://cdn.example/n.jpg" width="600"><a href="https://papier.example/a?utm_source=nl">Shop</a>"#
+        let uid = await server.deliver("Papier Weekly", html: html)
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+
+        let body = try await s.body(mailbox: "INBOX", uid: Int64(uid))
+        #expect(body.trackersRemoved == 1)
+        #expect(body.remoteBlocked == 1)
+        #expect(body.html?.contains("list-manage") == false)
+        #expect(body.html?.contains("utm_source") == false)
+        #expect(body.html?.contains("data-spider-blocked-src") == true)
+
+        _ = try await s.body(mailbox: "INBOX", uid: Int64(uid))
+        #expect(await server.rawFetches == 1)
+
+        // Snippet is filled from the body, and it is searchable.
+        #expect(try store.message(accountID: "acct", mailbox: "INBOX", uid: Int64(uid))?.snippet.contains("Autumn issue") == true)
+        #expect(try store.search("autumn").count == 1)
+
+        // "Load Images" re-renders from the stored raw source: no network, tracker still gone.
+        let loaded = try AccountSyncer.render(raw: body.raw, messageRowID: body.messageRowID, pipeline: .init(), allowRemoteContent: true)
+        #expect(loaded.remoteBlocked == 0)
+        #expect(loaded.html?.contains("cdn.example/n.jpg") == true)
+        #expect(loaded.html?.contains("list-manage") == false)
+    }
+
+    @Test func deletingMessageDropsItsBody() async throws {
+        let uid = await server.deliver("Short-lived")
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        let body = try await s.body(mailbox: "INBOX", uid: Int64(uid))
+
+        await server.expunge(uid)
+        _ = try await s.syncFolder("INBOX")
+        #expect(try store.body(messageRowID: body.messageRowID) == nil)
+    }
+
+    @Test func unknownFolderThrows() async throws {
+        await #expect(throws: AccountSyncer.SyncError.unknownFolder("Nope")) {
+            _ = try await syncer().syncFolder("Nope")
+        }
+    }
+}
