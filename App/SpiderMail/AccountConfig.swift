@@ -11,6 +11,11 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     /// Outgoing server; nil for accounts saved before sending existed. Uses the same password.
     var smtp: ServerEndpoint?
     var username: String
+    /// How this account signs in. nil (accounts saved before OAuth existed) means password.
+    var auth: AuthKind?
+
+    enum AuthKind: String, Codable, Sendable { case password, microsoft }
+    var usesMicrosoft: Bool { auth == .microsoft }
 
     var passwordKeychainAccount: String { "\(username)@\(imap.host)" }
     var address: MailAddress { MailAddress(name: displayName == email ? nil : displayName, address: email) }
@@ -18,6 +23,8 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     var serverSavesSentCopy: Bool { imap.host.lowercased().hasSuffix("gmail.com") }
 
     static let passwordService = "app.spidermail.imap-password"
+    /// OAuth tokens (JSON), same Keychain account as the password would use.
+    static let oauthTokensService = "app.spidermail.oauth-tokens"
     static let storeKeyService = "app.spidermail.store-key"
 }
 
@@ -48,6 +55,26 @@ enum AccountRegistry {
 
 /// Known provider defaults, so most people only type their address and app password.
 enum ProviderPresets {
+    /// Microsoft account servers. Outlook.com values are from Microsoft's "POP, IMAP, and SMTP
+    /// settings for Outlook.com" page (checked 2026-11-30). Microsoft 365 work/school values
+    /// are NOT stated on Microsoft's pages we read: unverified, and editable in the sign-in sheet.
+    static func microsoft(for email: String) -> (imap: ServerEndpoint, smtp: ServerEndpoint, verified: Bool) {
+        let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
+        let personal = ["outlook.com", "hotmail.com", "live.com", "msn.com"].contains(domain)
+        let imap = ServerEndpoint(host: "outlook.office365.com", port: 993, security: .implicitTLS)
+        let smtp = personal
+            ? ServerEndpoint(host: "smtp-mail.outlook.com", port: 587, security: .startTLS)
+            : ServerEndpoint(host: "smtp.office365.com", port: 587, security: .startTLS)
+        return (imap, smtp, personal)
+    }
+
+    /// The registered Microsoft app (client) ID, from the build setting SPIDER_MICROSOFT_CLIENT_ID.
+    /// A public identifier, not a secret. Empty until an app registration exists.
+    static var microsoftClientID: String? {
+        let id = (Bundle.main.object(forInfoDictionaryKey: "SpiderMicrosoftClientID") as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return id.isEmpty || id.hasPrefix("$(") ? nil : id
+    }
+
     static func smtp(for email: String) -> ServerEndpoint? {
         let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
         switch domain {

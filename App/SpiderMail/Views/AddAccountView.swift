@@ -17,6 +17,19 @@ struct AddAccountView: View {
     var body: some View {
         Form {
             Section {
+                Button {
+                    Task { await signInWithMicrosoft() }
+                } label: {
+                    Label("Sign in with Microsoft (Outlook.com, Microsoft 365)", systemImage: "person.badge.key")
+                }
+                .disabled(working || !model.microsoftSignInAvailable || !email.contains("@"))
+            } footer: {
+                Text(model.microsoftSignInAvailable
+                     ? "Type your address below first. Your browser opens Microsoft's own sign-in page; spider-mail never sees your Microsoft password. Outlook.com: turn on IMAP first in Outlook.com › Settings › Mail › Forwarding and IMAP."
+                     : "Microsoft sign-in needs an app registration ID in this build (SPIDER_MICROSOFT_CLIENT_ID). Other providers work with an app password below.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
                 TextField("Email address", text: $email)
                     .textContentType(.emailAddress)
                     .onChange(of: email) { _, new in applyPreset(for: new) }
@@ -56,6 +69,17 @@ struct AddAccountView: View {
                 Button(working ? "Signing in..." : "Sign In") { Task { await signIn() } }
                     .disabled(working || email.isEmpty || password.isEmpty || host.isEmpty || Int(port) == nil)
             }
+        }
+    }
+
+    func signInWithMicrosoft() async {
+        working = true
+        defer { working = false }
+        error = nil
+        do {
+            try await model.signInWithMicrosoft(email: email.trimmingCharacters(in: .whitespaces))
+        } catch {
+            self.error = "Microsoft sign-in failed: \(error)"
         }
     }
 

@@ -1,9 +1,25 @@
+import AppKit
 import SpiderSync
 import SwiftUI
 
+/// Owns the model and starts it at launch, independent of which windows exist: state
+/// restoration can bring back only a compose or Network Activity window, and sync must run anyway.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await model.start() }
+    }
+
+    /// Clicking the Dock icon with no main window open brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
+}
+
 @main
 struct SpiderMailApp: App {
-    @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private var model: AppModel { delegate.model }
 
     init() {
         _ = SpiderLogging.bootstrap  // warnings and errors only; library info logs include server hosts
@@ -13,7 +29,6 @@ struct SpiderMailApp: App {
         WindowGroup("Spider Mail") {
             RootView()
                 .environment(model)
-                .task { await model.start() }
                 .frame(minWidth: 900, minHeight: 560)
         }
         .windowToolbarStyle(.unified)

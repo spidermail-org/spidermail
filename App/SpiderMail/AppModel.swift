@@ -49,7 +49,12 @@ final class AppModel {
 
     // MARK: Startup and accounts
 
+    private var started = false
+
+    /// Runs once per launch (the app delegate calls it).
     func start() async {
+        guard !started else { return }
+        started = true
         #if DEBUG
         if let dev = DevAccount.fromEnvironment(), AccountRegistry.load().first != dev.config {
             try? await addAccount(dev.config, password: dev.password)
@@ -57,20 +62,48 @@ final class AppModel {
         }
         #endif
         guard let config = AccountRegistry.load().first else {
+            debugLog("start: no saved account, showing sign-in")
             showAddAccount = true
             return
         }
         do {
-            guard let pw = try Keychain.read(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
-                  let password = String(data: pw, encoding: .utf8)
-            else {
+            guard let credential = try storedCredential(for: config) else {
+                debugLog("start: no stored credential for \(config.auth?.rawValue ?? "password") account, showing sign-in")
                 showAddAccount = true
                 return
             }
-            try await connect(config, password: password)
+            debugLog("start: connecting \(config.imap.host):\(config.imap.port)")
+            try await connect(config, credential: credential)
         } catch {
             report(error)
         }
+    }
+
+    /// The password, or OAuth tokens wrapped in a provider that refreshes them and writes each
+    /// rotated refresh token back to the Keychain.
+    private func storedCredential(for config: AccountConfig) throws -> MailCredential? {
+        if config.usesMicrosoft {
+            guard let data = try Keychain.read(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount),
+                  let tokens = try? JSONDecoder().decode(OAuthTokens.self, from: data),
+                  let clientID = ProviderPresets.microsoftClientID
+            else { return nil }
+            return .oauth(tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount))
+        }
+        guard let pw = try Keychain.read(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
+              let password = String(data: pw, encoding: .utf8)
+        else { return nil }
+        return .password(password)
+    }
+
+    private func tokenProvider(_ tokens: OAuthTokens, clientID: String, keychainAccount: String) -> AccessTokenProvider {
+        AccessTokenProvider(
+            tokens: tokens,
+            client: OAuthClient(provider: .microsoft(clientID: clientID), ledger: ledger),
+            onRefresh: { fresh in
+                if let data = try? JSONEncoder().encode(fresh) {
+                    try? Keychain.write(data, service: AccountConfig.oauthTokensService, account: keychainAccount)
+                }
+            })
     }
 
     /// Verifies the login first; only then stores the password and settings.
@@ -81,27 +114,71 @@ final class AppModel {
         try Keychain.write(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
         try AccountRegistry.save([config])
         showAddAccount = false
-        try await connect(config, password: password)
+        try await connect(config, credential: .password(password))
     }
 
-    private func connect(_ config: AccountConfig, password: String) async throws {
-        account = config
-        let store = try openStore()
+    var microsoftSignInAvailable: Bool { ProviderPresets.microsoftClientID != nil }
+
+    /// Microsoft sign-in: system browser + local redirect receiver + PKCE, then XOAUTH2 for IMAP
+    /// and SMTP. The login is verified before anything is saved.
+    func signInWithMicrosoft(email: String) async throws {
+        guard let clientID = ProviderPresets.microsoftClientID else {
+            throw OAuthError("Microsoft sign-in is not set up in this build (no app registration ID).")
+        }
+        prepareLedger()
+        let provider = OAuthProvider.microsoft(clientID: clientID)
+        let pkce = PKCE()
+        let state = PKCE.randomVerifier()
+        let receiver = try LoopbackReceiver(expectedState: state)
+        defer { receiver.stop() }
+        status = "Waiting for Microsoft sign-in in your browser..."
+        BrowserHandoff.open(provider.authorizationURL(redirectURI: receiver.redirectURI, state: state,
+                                                      codeChallenge: pkce.challenge, loginHint: email),
+                            reason: "Microsoft sign-in page")
+        let code = try await receiver.waitForCode()
+        status = "Finishing sign-in..."
+        let tokens = try await OAuthClient(provider: provider, ledger: ledger)
+            .exchange(code: code, verifier: pkce.verifier, redirectURI: receiver.redirectURI)
+
+        let servers = ProviderPresets.microsoft(for: email)
+        let config = AccountConfig(email: email, displayName: email, imap: servers.imap, smtp: servers.smtp,
+                                   username: email, auth: .microsoft)
+        let provider_ = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
+        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(provider_))
+        await probe.disconnect()
+        try Keychain.write(try JSONEncoder().encode(tokens), service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
+        try AccountRegistry.save([config])
+        showAddAccount = false
+        try await connect(config, credential: .oauth(provider_))
+    }
+
+    /// The ledger needs the store; sign-in can happen before an account is connected.
+    private func prepareLedger() {
+        guard ledger == nil, let store = store ?? (try? openStore()) else { return }
         self.store = store
-        let ledger = NetworkLedger(store: store)
+        ledger = NetworkLedger(store: store)
+        BrowserHandoff.ledger = ledger
+    }
+
+    private func connect(_ config: AccountConfig, credential: MailCredential) async throws {
+        account = config
+        let store = try store ?? openStore()
+        self.store = store
+        let ledger = ledger ?? NetworkLedger(store: store)
         self.ledger = ledger
         BrowserHandoff.ledger = ledger
         BrowserHandoff.accountID = config.id
         status = "Connecting..."
-        let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password,
+        let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, credential: credential,
                                                              ledger: ledger, accountID: config.id)
         self.session = session
         let smtp = config.smtp.map {
-            SwiftMailSMTPTransport(endpoint: $0, username: config.username, password: password, ledger: ledger, accountID: config.id)
+            SwiftMailSMTPTransport(endpoint: $0, username: config.username, credential: credential, ledger: ledger, accountID: config.id)
         }
         let syncer = AccountSyncer(accountID: config.id, store: store, session: session,
                                    smtp: smtp, saveSentCopy: !config.serverSavesSentCopy)
         self.syncer = syncer
+        debugLog("connected; loading folders")
         status = "Loading folders..."
         try await syncer.syncFolderList()
         reloadFolders()
@@ -569,7 +646,16 @@ final class AppModel {
 
     func dismissError() { lastError = nil }
 
+    /// Debug builds echo state changes and errors to stderr (never credentials), so a run from
+    /// the terminal shows why the app is where it is. Release builds stay silent.
+    private func debugLog(_ message: @autoclosure () -> String) {
+        #if DEBUG
+        FileHandle.standardError.write(Data("[spider-mail] \(message())\n".utf8))
+        #endif
+    }
+
     private func report(_ error: Error) {
+        debugLog("error: \(error)")
         lastError = String(describing: error)
         status = "Error"
     }

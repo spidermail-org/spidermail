@@ -2,10 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Sandboxed: network as a client, and read access only to files the user picks. -->
+	<!-- Sandboxed: network as a client, a loopback-only listener for sign-in, and read access only to files the user picks. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
 	<key>com.apple.security.network.client</key>
+	<true/>
+	<!-- Listening socket for the OAuth sign-in redirect only; bound to 127.0.0.1, one request, then closed. -->
+	<key>com.apple.security.network.server</key>
 	<true/>
 	<!-- Read-only access to files the user picks in the Open panel (attachments). -->
 	<key>com.apple.security.files.user-selected.read-only</key>

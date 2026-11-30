@@ -30,6 +30,13 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: Spider Mail
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         CODE_SIGN_ENTITLEMENTS: SpiderMail/SpiderMail.entitlements
+        # Microsoft app registration (client) ID: a public identifier, not a secret.
+        # Empty = "Sign in with Microsoft" is disabled. Register at entra.microsoft.com.
+        SPIDER_MICROSOFT_CLIENT_ID: ""
+    info:
+      path: SpiderMail/Info.plist
+      properties:
+        SpiderMicrosoftClientID: $(SPIDER_MICROSOFT_CLIENT_ID)
     dependencies:
       - package: SpiderKit
         product: SpiderSync
