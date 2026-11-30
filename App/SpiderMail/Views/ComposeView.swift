@@ -17,7 +17,9 @@ struct ComposeView: View {
     @State private var bcc = ""
     @State private var showBcc = false
     @State private var subject = ""
-    @State private var text = ""
+    /// The body as edited; converted to `RichText` (and its plain text) on save.
+    @State private var content = NSAttributedString()
+    @StateObject private var format = RichTextController()
     @State private var attachments: [OutgoingAttachment] = []
     @State private var importing = false
     @State private var confirmDiscard = false
@@ -45,10 +47,9 @@ struct ComposeView: View {
             .formStyle(.columns)
             .padding()
             Divider()
-            TextEditor(text: $text)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(8)
+            FormatBar(controller: format)
+            Divider()
+            RichTextEditor(text: $content, controller: format)
             if !attachments.isEmpty {
                 Divider()
                 ScrollView(.horizontal) {
@@ -116,7 +117,9 @@ struct ComposeView: View {
     }
 
     /// Everything editable, so a change restarts the autosave timer.
-    private var snapshot: [String] { [to, cc, bcc, subject, text, attachments.map(\.filename).joined()] }
+    private var snapshot: [String] {
+        [to, cc, bcc, subject, RichTextConversion.richText(content).html, attachments.map(\.filename).joined()]
+    }
 
     private func load() async {
         guard message == nil, let loaded = await model.loadDraft(draftID) else { return }
@@ -127,7 +130,7 @@ struct ComposeView: View {
         bcc = MailAddress.formatList(loaded.message.bcc)
         showBcc = !loaded.message.bcc.isEmpty
         subject = loaded.message.subject
-        text = loaded.message.text
+        content = RichTextConversion.attributed(loaded.message.rich ?? RichText.fromPlain(loaded.message.text))
         attachments = loaded.message.attachments
     }
 
@@ -137,7 +140,9 @@ struct ComposeView: View {
         m.cc = MailAddress.parseList(cc)
         m.bcc = MailAddress.parseList(bcc)
         m.subject = subject
-        m.text = text
+        let rich = RichTextConversion.richText(content)
+        m.text = rich.plainText
+        m.rich = rich.isPlain ? nil : rich  // unformatted mail stays plain text only
         m.attachments = attachments
         return m
     }

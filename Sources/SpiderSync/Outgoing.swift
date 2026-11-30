@@ -57,6 +57,12 @@ public struct OutgoingMessage: Codable, Sendable, Equatable {
     public var references: [String]
     /// Fixed when the message is created, so a retried send and the Sent copy share it.
     public var messageID: String
+    /// Formatting, when there is any. `text` always holds the plain version; HTML is generated
+    /// from this alone (`RichText.html`). nil = plain text message (and every draft from before).
+    public var rich: RichText?
+
+    /// The HTML part to send, or nil to send plain text only.
+    public var htmlBody: String? { rich.flatMap { $0.isPlain ? nil : $0.html } }
 
     public init(
         from: MailAddress, to: [MailAddress] = [], cc: [MailAddress] = [], bcc: [MailAddress] = [],

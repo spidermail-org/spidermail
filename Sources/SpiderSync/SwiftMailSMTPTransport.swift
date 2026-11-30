@@ -74,7 +74,7 @@ extension OutgoingMessage {
             bccRecipients: bcc.map(\.swiftMail),
             subject: subject,
             textBody: text,
-            htmlBody: nil,
+            htmlBody: htmlBody,
             attachments: attachments.isEmpty ? nil : attachments.map {
                 Attachment(filename: $0.filename, mimeType: $0.mimeType, data: $0.data)
             }
