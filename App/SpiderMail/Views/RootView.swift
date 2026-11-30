@@ -85,6 +85,11 @@ struct SidebarView: View {
                                count: model.unread[.flagged] ?? 0, selected: model.selectedFolder == .flagged) {
                         model.selectedFolder = .flagged
                     }
+                    SidebarRow(icon: .symbol("arrowshape.turn.up.left.fill", Theme.accent), title: "To Reply",
+                               count: model.unread[.toReply] ?? 0, selected: model.selectedFolder == .toReply) {
+                        model.selectedFolder = .toReply
+                    }
+                    .help("Conversations where someone asked you something and you have not answered (last 14 days)")
                     Divider().padding(.vertical, 8).padding(.horizontal, 12)
                     ForEach(model.accounts) { account in accountBlock(account) }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {

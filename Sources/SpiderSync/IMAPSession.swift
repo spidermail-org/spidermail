@@ -90,6 +90,10 @@ public struct RemoteHeader: Sendable, Equatable {
     public var listUnsubscribePost: Bool
     /// Raw References header (for threading).
     public var references: String?
+    /// Headers that tell automated and bulk mail apart (for the inbox tabs).
+    public var listID: String?
+    public var precedence: String?
+    public var autoSubmitted: String?
 
     public init(
         uid: UInt32, messageID: String? = nil, inReplyTo: String? = nil, subject: String,
@@ -178,5 +182,14 @@ public struct FolderWatch: Sendable {
     /// A coalescing signal stream (at most one pending signal) and its continuation.
     public static func makeSignalStream() -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
         AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+}
+
+extension RemoteHeader {
+    /// Returns a copy changed by `update` (for optional fields set after construction).
+    func with(_ update: (inout RemoteHeader) -> Void) -> RemoteHeader {
+        var copy = self
+        update(&copy)
+        return copy
     }
 }

@@ -90,11 +90,16 @@ extension MailStore {
     }
 
     /// One row per conversation among messages in the given folders, newest first.
-    public func conversations(inFolders folders: [(accountID: String, mailbox: String)], limit: Int = 500) throws -> [Conversation] {
+    public func conversations(inFolders folders: [(accountID: String, mailbox: String)], category: MailCategory? = nil,
+                              limit: Int = 500) throws -> [Conversation] {
         guard !folders.isEmpty else { return [] }
-        let clause = folders.map { _ in "(m.accountID = ? AND m.mailbox = ?)" }.joined(separator: " OR ")
+        var clause = "(" + folders.map { _ in "(m.accountID = ? AND m.mailbox = ?)" }.joined(separator: " OR ") + ")"
         var arguments = StatementArguments()
         for f in folders { _ = arguments.append(contentsOf: [f.accountID, f.mailbox]) }
+        if let category {
+            clause += " AND m.category = ?"
+            _ = arguments.append(contentsOf: [category.rawValue])
+        }
         _ = arguments.append(contentsOf: [limit])
         return try dbQueue.read { db in
             try Row.fetchAll(db, sql: """

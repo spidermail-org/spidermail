@@ -20,6 +20,7 @@ struct MessageListView: View {
         VStack(spacing: 0) {
             header
             searchField
+            if model.showsTabs { tabs }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 2) {
@@ -89,6 +90,7 @@ struct MessageListView: View {
         switch model.selectedFolder {
         case .allInboxes: return "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s") · \(unread) unread"
         case .flagged: return "\(model.messages.count) flagged"
+        case .toReply: return "\(model.messages.count) waiting on you"
         default: return unread > 0 ? "\(unread) unread" : ""
         }
     }
@@ -120,6 +122,35 @@ struct MessageListView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Theme.cardBorder, lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
+    }
+
+    /// All · Primary · Updates · Promos, with unread conversation counts. Sorted on this Mac.
+    var tabs: some View {
+        HStack(spacing: 4) {
+            tabButton(nil, "All", model.tabCounts.values.reduce(0, +))
+            tabButton(.primary, "Primary", model.tabCounts[.primary] ?? 0)
+            tabButton(.updates, "Updates", model.tabCounts[.updates] ?? 0)
+            tabButton(.promos, "Promos", model.tabCounts[.promos] ?? 0)
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    func tabButton(_ tab: MailCategory?, _ title: String, _ count: Int) -> some View {
+        let selected = model.inboxTab == tab
+        return Button { model.inboxTab = tab } label: {
+            HStack(spacing: 4) {
+                Text(title).fontWeight(selected ? .semibold : .regular)
+                if count > 0 { Text("\(count)").foregroundStyle(Theme.accent) }
+            }
+            .font(.system(size: 13.5))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(selected ? Theme.field : .clear, in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(tab.map { "Show \($0.rawValue) (sorted on this Mac from headers and sender)" } ?? "Show everything")
     }
 
     /// Where a row comes from, when the list mixes accounts or folders.

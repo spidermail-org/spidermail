@@ -9,6 +9,8 @@ enum FolderRef: Hashable {
     case allInboxes
     /// Flagged messages in any folder of any account.
     case flagged
+    /// Conversations waiting on you (a person asked, you have not answered).
+    case toReply
     case folder(account: String, name: String)
 
     var accountID: String? { if case .folder(let a, _) = self { a } else { nil } }
@@ -325,6 +327,7 @@ final class AppModel {
     private func updateAllInboxesUnread() {
         unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
         unread[.flagged] = (try? store?.flaggedCount()) ?? 0  // shown as a count, not "unread"
+        unread[.toReply] = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email)).count) ?? 0
     }
 
     /// Unread messages in one account's inbox (the sidebar's account rows).
@@ -383,6 +386,7 @@ final class AppModel {
         switch ref {
         case .allInboxes: "All inboxes"
         case .flagged: "Flagged"
+        case .toReply: "To Reply"
         case .folder(let account, let name): accounts.count > 1 ? "\(name) – \(config(account)?.email ?? account)" : name
         case nil: "Spider Mail"
         }
@@ -396,6 +400,28 @@ final class AppModel {
     }
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    // MARK: Tabs
+
+    /// The inbox tab (nil = All). Only applies to inbox views.
+    var inboxTab: MailCategory? {
+        didSet { guard inboxTab != oldValue else { return }; selection = []; reloadMessages() }
+    }
+    private(set) var tabCounts: [MailCategory: Int] = [:]
+
+    /// Tabs show on All inboxes and on an account's inbox.
+    var showsTabs: Bool {
+        guard !isSearching else { return false }
+        switch selectedFolder {
+        case .allInboxes: return true
+        case .folder(let account, let name): return runtimes[account]?.inboxName == name
+        default: return false
+        }
+    }
+
+    private var inboxFolders: [(accountID: String, mailbox: String)] {
+        runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
+    }
+
     private func reloadMessages() {
         guard let store else { messages = []; return }
         conversationInfo = [:]
@@ -404,23 +430,29 @@ final class AppModel {
             return
         }
         /// Folder views list conversations: one row each, newest message first.
-        func showConversations(_ folders: [(accountID: String, mailbox: String)]) {
-            let rows = (try? store.conversations(inFolders: folders)) ?? []
+        func showConversations(_ folders: [(accountID: String, mailbox: String)], tabs: Bool = false) {
+            if tabs { tabCounts = (try? store.unreadConversationsByCategory(inFolders: folders)) ?? [:] }
+            let rows = (try? store.conversations(inFolders: folders, category: tabs ? inboxTab : nil)) ?? []
             messages = rows.map(\.latest)
             conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
         }
         switch selectedFolder {
         case .allInboxes:
-            let inboxes = runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
-            showConversations(inboxes)
+            let inboxes = inboxFolders
+            showConversations(inboxes, tabs: true)
             for (account, inbox) in inboxes {
                 unread[.folder(account: account, name: inbox)] = (try? store.unreadCount(accountID: account, mailbox: inbox)) ?? 0
             }
             updateAllInboxesUnread()
         case .flagged:
             messages = (try? store.flaggedMessages()) ?? []
+        case .toReply:
+            let rows = (try? store.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email))) ?? []
+            messages = rows.map(\.latest)
+            conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
+            unread[.toReply] = rows.count
         case .folder(let account, let name):
-            showConversations([(account, name)])
+            showConversations([(account, name)], tabs: runtimes[account]?.inboxName == name)
             unread[.folder(account: account, name: name)] = (try? store.unreadCount(accountID: account, mailbox: name)) ?? 0
             updateAllInboxesUnread()
         case nil:
@@ -440,7 +472,8 @@ final class AppModel {
                     guard let self, let store = self.store else { return }
                     self.unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
                     self.updateAllInboxesUnread()
-                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.selectedFolder == .flagged || self.isSearching {
+                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.selectedFolder == .flagged
+                        || self.selectedFolder == .toReply || self.isSearching {
                         self.reloadMessages()
                     }
                     // Previews for the newest mail, in the background.

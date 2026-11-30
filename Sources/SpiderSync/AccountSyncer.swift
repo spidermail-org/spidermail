@@ -141,6 +141,9 @@ public actor AccountSyncer {
         )
         m.listUnsubscribePost = h.listUnsubscribePost
         m.references = h.references
+        m.category = MailClassifier.classify(.init(
+            fromAddress: h.fromAddress, subject: h.subject, listUnsubscribe: h.listUnsubscribe != nil,
+            listID: h.listID, precedence: h.precedence, autoSubmitted: h.autoSubmitted))
         return m
     }
 

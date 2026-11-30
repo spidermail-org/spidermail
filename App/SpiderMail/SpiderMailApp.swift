@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ?? model.messages.first { $0.snippet.isEmpty == false } ?? model.messages.first
             if let id = pick?.id { model.selection = [id] }
             try? await Task.sleep(for: .seconds(3))
+            FileHandle.standardError.write(Data("[spider-mail] snapshot state: tabs=\(model.tabCounts.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) toReply=\(model.unread[.toReply] ?? -1)\n".utf8))
             // Bubbles live in a lazy scroll view: render them directly as well.
             let bubbles = VStack(spacing: 14) {
                 ForEach(model.conversation, id: \.id) { m in
@@ -65,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     SidebarRow(icon: .symbol("tray.2.fill", Theme.accent), title: "All inboxes", subtitle: "\(model.accounts.count) accounts",
                                count: model.unread[.allInboxes] ?? 0, countIsUnread: true, selected: true, prominent: true) {}
                     SidebarRow(icon: .symbol("flag.fill", Theme.flag), title: "Flagged", count: model.unread[.flagged] ?? 0, selected: false) {}
+                    SidebarRow(icon: .symbol("arrowshape.turn.up.left.fill", Theme.accent), title: "To Reply",
+                               count: model.unread[.toReply] ?? 0, selected: false) {}
                     ForEach(model.accounts) { a in
                         SidebarRow(icon: .account(a, Theme.accountColor(model.accountIndex(a.id))), title: model.accountLabel(a.id),
                                    subtitle: a.email, count: model.inboxUnread(a.id), countIsUnread: true, selected: false, disclosure: .closed) {}

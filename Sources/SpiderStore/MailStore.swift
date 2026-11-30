@@ -28,6 +28,8 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
     /// Raw References header (v7) and the conversation this message belongs to.
     public var references: String?
     public var threadID: String?
+    /// Inbox tab (v8), decided on this Mac by MailClassifier.
+    public var category: MailCategory = .primary
 
     public init(
         id: Int64? = nil, accountID: String, mailbox: String, uid: Int64, messageID: String?,
@@ -103,6 +105,7 @@ public final class MailStore: Sendable {
         registerSendMigration(&m)    // v4 + v5, MailStore+Send.swift
         registerLedgerMigration(&m)  // v6, MailStore+Ledger.swift
         registerThreadMigration(&m)  // v7, MailStore+Threads.swift
+        registerCategoryMigration(&m) // v8, MailStore+Categories.swift
         return m
     }
 
