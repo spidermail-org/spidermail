@@ -67,6 +67,17 @@ final class AppModel {
     private(set) var inlineImages: [String: InlineImage] = [:]
     /// Attachments of the messages on screen, by message row ID (decoded from the stored source).
     private(set) var attachments: [Int64: [MailAttachment]] = [:]
+    /// Remote images of the message in the reader.
+    enum ImageState: Equatable {
+        case blocked
+        case loadedOnce
+        /// Loaded on its own: the sender is on the allow list and the provider authenticated it.
+        case loadedForSender
+        /// The sender is on the allow list, but this message is not authenticated as theirs.
+        case senderNotVerified
+    }
+    private(set) var imageState: ImageState = .blocked
+
     /// The file Quick Look is showing (set by `quickLook`, cleared when the panel closes).
     var previewURL: URL?
     private(set) var status = ""
@@ -796,6 +807,7 @@ final class AppModel {
         conversation = []
         conversationBodies = [:]
         attachments = [:]
+        imageState = .blocked
         bodyTask?.cancel()
         // The message's own account and folder: unified and search lists mix both.
         guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
@@ -812,6 +824,7 @@ final class AppModel {
                 guard let self, self.selectedMessageID == message.id else { return }
                 self.body = first
                 self.inlineImages = InlineImages.extract(fromRaw: first.raw)
+                self.applyImagePreference(for: message, body: first)
                 if let id = message.id { await self.keep(first, for: id) }
                 for other in members.reversed() where other.id != message.id {
                     try Task.checkCancellation()
@@ -920,6 +933,44 @@ final class AppModel {
 
     /// "Load Images": re-render from the stored source with remote content allowed. Trackers stay removed.
     func loadRemoteContent() {
+        renderWithRemoteContent()
+        if body?.remoteBlocked == 0 { imageState = .loadedOnce }
+    }
+
+    /// Images load on their own only for a sender you allowed, and only when the receiving
+    /// provider authenticated the message as theirs (a From line alone is easy to forge).
+    private func applyImagePreference(for message: StoredMessage, body: StoredBody) {
+        guard body.remoteBlocked > 0, (try? store?.imagesAllowed(from: message.fromAddress)) == true else { return }
+        if SenderVerification.isAuthenticated(rawMessage: body.raw, fromAddress: message.fromAddress) {
+            renderWithRemoteContent()
+            imageState = .loadedForSender
+        } else {
+            imageState = .senderNotVerified
+        }
+    }
+
+    /// "Always Load Images from <sender>": remembered, and this message's images load now.
+    func alwaysLoadImages() {
+        guard let message = selectedMessage else { return }
+        do { try store?.allowImages(from: message.fromAddress) } catch { report(error); return }
+        renderWithRemoteContent()
+        imageState = .loadedForSender
+        status = "Images from \(message.fromAddress) will load when the message is verified as theirs"
+    }
+
+    /// Forgets the sender and shows this message with images blocked again.
+    func stopImages(from address: String) {
+        do { try store?.stopImages(from: address) } catch { report(error); return }
+        if selectedMessage?.fromAddress.caseInsensitiveCompare(address) == .orderedSame,
+           let id = selectedMessage?.id, let blocked = conversationBodies[id] {
+            body = blocked
+            imageState = .blocked
+        }
+    }
+
+    func imageSenders() -> [String] { (try? store?.imageSenders()) ?? [] }
+
+    private func renderWithRemoteContent() {
         guard let current = body,
               let rendered = try? AccountSyncer.render(raw: current.raw, messageRowID: current.messageRowID,
                                                        pipeline: MailHTMLPipeline(), allowRemoteContent: true)
@@ -993,6 +1044,27 @@ final class AppModel {
 
     /// In Trash or Junk, Delete means "delete permanently" and needs confirmation. Decided by
     /// each selected message's own folder role (lists can mix folders and accounts).
+    /// The selected message sits in a Drafts folder (saved by another device, or a copy of one
+    /// of ours), so it can be opened for editing.
+    var selectedIsServerDraft: Bool {
+        guard let m = selectedMessage else { return false }
+        return runtimes[m.accountID]?.role(of: m.mailbox) == "drafts"
+    }
+
+    /// Opens the selected server draft in a compose window; it then owns that server copy.
+    func editSelectedDraft() async -> Int64? {
+        guard selectedIsServerDraft, let m = selectedMessage, let account = config(m.accountID), let syncer = syncer(m.accountID)
+        else { return nil }
+        do {
+            let id = try await syncer.editServerDraft(mailbox: m.mailbox, uid: m.uid, me: account.address)
+            reloadDrafts()
+            return id
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
     var inTrashOrJunk: Bool {
         let targets = selectedMessages
         guard !targets.isEmpty else {

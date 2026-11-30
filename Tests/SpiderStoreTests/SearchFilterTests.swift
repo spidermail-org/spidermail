@@ -84,3 +84,18 @@ import Testing
         #expect(try store.signature(accountID: "a") == nil)
     }
 }
+
+@Suite struct ImageSenderTests {
+    @Test func allowListIsCaseInsensitive() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-img-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+        #expect(try !store.imagesAllowed(from: "news@papier.example"))
+        try store.allowImages(from: "News@Papier.example")
+        try store.allowImages(from: "news@papier.example")
+        #expect(try store.imagesAllowed(from: "NEWS@papier.EXAMPLE"))
+        #expect(try store.imageSenders() == ["news@papier.example"])
+        try store.stopImages(from: "news@PAPIER.example")
+        #expect(try store.imageSenders().isEmpty)
+    }
+}

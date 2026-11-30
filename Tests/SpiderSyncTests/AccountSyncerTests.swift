@@ -70,6 +70,20 @@ actor FakeIMAPSession: IMAPSession {
         notify(folder)
     }
 
+    /// Stores a message exactly as given (for drafts made by "another device").
+    @discardableResult
+    func deliverRaw(_ raw: String, subject: String, to folder: String) -> UInt32 {
+        var f = folders[folder, default: Folder()]
+        let uid = f.nextUID
+        f.nextUID += 1
+        f.messages[uid] = (RemoteHeader(uid: uid, subject: subject, fromName: "", fromAddress: "me@spider.test", date: Date(), seen: true),
+                           Data(raw.utf8))
+        folders[folder] = f
+        touch(folder, [uid])
+        notify(folder)
+        return uid
+    }
+
     func removeFolder(_ name: String) { folders[name] = nil }
 
     func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; touch(folder, [uid]); notify(folder) }

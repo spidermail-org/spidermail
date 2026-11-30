@@ -57,6 +57,15 @@ struct ReaderView: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
+                if model.selectedIsServerDraft {
+                    Button {
+                        Task { if let id = await model.editSelectedDraft() { openWindow(id: "compose", value: id) } }
+                    } label: {
+                        Label("Edit Draft", systemImage: "square.and.pencil")
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .help("Continue this draft here (⌥⌘E). Saving replaces the copy on the server.")
+                }
                 RoundIconButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
                 RoundIconButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
                 RoundIconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
@@ -110,6 +119,42 @@ struct ReaderView: View {
         }
     }
 
+    /// Remote images: hidden (load once, or always for this sender), or loaded for this sender
+    /// (stop). Loading records the image hosts in the network ledger either way.
+    @ViewBuilder
+    func imagesChip(_ body: StoredBody) -> some View {
+        let sender = model.selectedMessage?.fromAddress ?? ""
+        if model.imageState == .loadedForSender {
+            Menu {
+                Button("Stop Loading Images from \(sender)") { model.stopImages(from: sender) }
+            } label: {
+                Chip(text: "Images on for this sender", systemImage: "photo.badge.checkmark")
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("This sender's verified mail loads remote images. Trackers are still removed.")
+        } else if body.remoteBlocked > 0 {
+            Menu {
+                Button("Load Images") { model.loadRemoteContent() }
+                Button("Always Load Images from \(sender)") { model.alwaysLoadImages() }
+                if model.imageState == .senderNotVerified {
+                    Divider()
+                    Button("Stop Trusting \(sender)") { model.stopImages(from: sender) }
+                }
+            } label: {
+                Chip(text: model.imageState == .senderNotVerified ? "Images hidden · sender not verified" : "Images hidden · Load",
+                     systemImage: model.imageState == .senderNotVerified ? "exclamationmark.shield" : "photo")
+            } primaryAction: {
+                model.loadRemoteContent()
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help(model.imageState == .senderNotVerified
+                  ? "You allow images from this sender, but your provider could not confirm this message is really from them, so they were not loaded. Click to load anyway."
+                  : "Click to load remote images (⇧⌘I). Loading tells the sender you opened it.")
+            Button("") { model.loadRemoteContent() }
+                .keyboardShortcut("i", modifiers: [.command, .shift]).hidden().frame(width: 0)
+        }
+    }
+
     func compose(_ kind: ComposeFactory.Kind) {
         Task { if let id = await model.startCompose(kind) { openWindow(id: "compose", value: id) } }
     }
@@ -156,16 +201,13 @@ struct ReaderView: View {
 
     @ViewBuilder
     func privacyChips(_ body: StoredBody) -> some View {
-        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.unsubscribeMethod != nil {
+        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.unsubscribeMethod != nil {
             HStack(spacing: 6) {
                 if body.trackersRemoved > 0 {
                     Chip(text: "\(body.trackersRemoved) tracker\(body.trackersRemoved == 1 ? "" : "s") removed",
                          systemImage: "eye.slash", tint: Theme.accent)
                 }
-                if body.remoteBlocked > 0 {
-                    Button { model.loadRemoteContent() } label: { Chip(text: "Images hidden · Load", systemImage: "photo") }
-                        .buttonStyle(.plain).keyboardShortcut("i", modifiers: [.command, .shift]).help("Load remote images (⇧⌘I)")
-                }
+                imagesChip(body)
                 if model.unsubscribeMethod != nil {
                     Button { confirmUnsubscribe = true } label: { Chip(text: "Unsubscribe", systemImage: "hand.raised") }
                         .buttonStyle(.plain)

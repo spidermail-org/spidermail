@@ -116,6 +116,14 @@ extension MailStore {
         }
     }
 
+    /// The local draft that owns a given server copy, if any.
+    public func draft(accountID: String, serverFolder: String, serverUID: Int64) throws -> DraftRecord? {
+        try dbQueue.read { db in
+            try DraftRecord.filter(Column("accountID") == accountID && Column("serverFolder") == serverFolder
+                                   && Column("serverUID") == serverUID).fetchOne(db)
+        }
+    }
+
     public func draft(id: Int64) throws -> DraftRecord? {
         try dbQueue.read { db in try DraftRecord.fetchOne(db, key: id) }
     }

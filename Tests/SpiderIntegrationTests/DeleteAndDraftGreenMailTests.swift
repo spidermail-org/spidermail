@@ -63,4 +63,40 @@ struct DeleteAndDraftGreenMailTests {
         #expect(try await GreenMail.serverState(user: base.user, subject: "Draft \(tag) v2", folder: "Drafts").found == false)
         await session.disconnect()
     }
+
+    /// A draft another client saved (APPENDed with Bcc and a file) is opened here, edited and
+    /// saved: the server ends with exactly one copy, ours, and nothing was sent.
+    @Test func draftFromAnotherDeviceIsEditedAndReplaced() async throws {
+        let (syncer, store, session) = try await connect()
+        let subject = "Phone draft \(UUID().uuidString.prefix(8))"
+        let other = IMAPServer(host: "127.0.0.1", port: 3143, transportSecurity: .plainText)
+        try await other.connect()
+        try await other.login(username: base.user, password: base.user)
+        _ = try await other.append(email: Email(
+            sender: EmailAddress(address: base.user), recipients: [EmailAddress(name: "Elin", address: "elin@northwind.example")],
+            bccRecipients: [EmailAddress(address: "archive@spider.test")], subject: subject, textBody: "Started on the phone.",
+            attachments: [SwiftMail.Attachment(filename: "receipt.pdf", mimeType: "application/pdf", data: Data("%PDF-1.4".utf8))]
+        ), to: "Drafts", flags: [.draft, .seen])
+        try await other.disconnect()
+
+        _ = try await syncer.syncFolder("Drafts")
+        let onServer = try #require(try store.messages(accountID: base.user, mailbox: "Drafts", limit: 50).first { $0.subject == subject })
+        let id = try await syncer.editServerDraft(mailbox: "Drafts", uid: onServer.uid, me: MailAddress(address: base.user))
+        var draft = try #require(try await syncer.draft(id: id)).message
+        #expect(draft.to.map(\.address) == ["elin@northwind.example"])
+        #expect(draft.bcc.map(\.address) == ["archive@spider.test"])
+        #expect(draft.text.contains("Started on the phone."))
+        #expect(draft.attachments.map(\.filename) == ["receipt.pdf"])
+
+        draft.text += "\nFinished on the Mac."
+        _ = try await syncer.saveDraft(draft, id: id)
+        #expect(try await syncer.mirrorDraft(id: id))
+        try await syncer.flushOutbox(now: .distantFuture)
+        _ = try await syncer.syncFolder("Drafts")
+        let copies = try store.messages(accountID: base.user, mailbox: "Drafts", limit: 50).filter { $0.subject == subject }
+        #expect(copies.count == 1)
+        #expect(copies.first?.uid != onServer.uid)       // the phone's copy was replaced, not kept
+        #expect(try await GreenMail.serverState(user: base.user, subject: subject, folder: "INBOX").found == false)  // nothing sent
+        await session.disconnect()
+    }
 }

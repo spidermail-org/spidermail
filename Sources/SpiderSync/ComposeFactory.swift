@@ -79,6 +79,23 @@ public enum ComposeFactory {
         }
     }
 
+    /// A draft saved on the server by another device (or another client), made editable here:
+    /// recipients including Bcc, subject, text, attachments and threading headers. Sent as `me`.
+    /// A draft with only HTML comes back as its plain text (compose is plain text).
+    public static func fromDraft(raw: Data, me: MailAddress) throws -> OutgoingMessage {
+        let draft = try EMLParser.parse(raw)
+        let h = draft.header
+        let text = draft.textBody ?? draft.htmlBody.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        let files = Attachments.extract(fromRaw: raw).map {
+            OutgoingAttachment(filename: $0.filename, mimeType: $0.mimeType, data: $0.data)
+        }
+        return OutgoingMessage(
+            from: me, to: addresses(h.toAddresses), cc: addresses(h.ccAddresses), bcc: addresses(h.bccAddresses),
+            subject: h.subject ?? "", text: text.trimmingCharacters(in: .newlines), attachments: files,
+            inReplyTo: h.inReplyTo.map { "\($0)" }, references: (h.references ?? []).map { "\($0)" }
+        )
+    }
+
     /// "Re: Hello" stays "Re: Hello"; "RE: Hello" and "Aw: Hello" are not doubled either.
     static func prefixed(_ prefix: String, _ subject: String) -> String {
         let trimmed = subject.trimmingCharacters(in: .whitespaces)

@@ -50,6 +50,20 @@ extension AccountSyncer {
         return (try OutgoingMessage.decoded(record.payload), record.note)
     }
 
+    /// Opens a draft that is on the server (made on another device, or by this Mac) for editing.
+    /// The local draft takes over that server copy: the next mirror replaces it, sending or
+    /// discarding removes it. Opening the same server draft again returns the same local draft.
+    public func editServerDraft(mailbox: String, uid: Int64, me: MailAddress) async throws -> Int64 {
+        if let existing = try store.draft(accountID: accountID, serverFolder: mailbox, serverUID: uid), let id = existing.id {
+            return id
+        }
+        let stored = try await body(mailbox: mailbox, uid: uid)  // BODY.PEEK, cached in the store
+        let message = try ComposeFactory.fromDraft(raw: stored.raw, me: me)
+        let id = try saveDraft(message)
+        try store.setDraftServerCopy(id: id, folder: mailbox, uid: uid)
+        return id
+    }
+
     /// Deletes a draft here and (through the outbox) its copy on the server.
     public func discardDraft(id: Int64) throws {
         try removeServerCopy(ofDraft: id)

@@ -197,6 +197,10 @@ struct MessageCommands: Commands {
             Button("Reply") { compose(.reply) }.keyboardShortcut("r").disabled(one)
             Button("Reply All") { compose(.replyAll) }.keyboardShortcut("r", modifiers: [.shift, .command]).disabled(one)
             Button("Forward") { compose(.forward) }.keyboardShortcut("f", modifiers: [.shift, .command]).disabled(one)
+            Button("Edit Draft") {
+                Task { if let id = await model.editSelectedDraft() { openWindow(id: "compose", value: id) } }
+            }
+            .keyboardShortcut("e", modifiers: [.option, .command]).disabled(!model.selectedIsServerDraft)
             Divider()
             Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.control, .command]).disabled(none)
             Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { model.trash() }

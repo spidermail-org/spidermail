@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("singleKeyShortcuts") private var singleKeyShortcuts = true
+    @State private var imageSenders: [String] = []
 
     var body: some View {
         Form {
@@ -16,6 +17,25 @@ struct SettingsView: View {
                 Text("Added below where you type in new messages, replies and forwards, after a \"-- \" line. Stored in the encrypted mail database on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Images") {
+                if imageSenders.isEmpty {
+                    Text("No senders yet. In a message, open the Images menu and choose Always Load Images.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(imageSenders, id: \.self) { address in
+                    HStack {
+                        Text(address)
+                        Spacer()
+                        Button("Remove") {
+                            model.stopImages(from: address)
+                            imageSenders = model.imageSenders()
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
+                Text("Their images load automatically only when your mail provider confirms the message is really from them. Tracking pixels are removed either way.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)
                 Text("In the message list: j/k next and previous, e archive, # trash, s flag, I/U read/unread, r reply, a reply all, f forward, c compose, / search, z undo.")
@@ -27,6 +47,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { imageSenders = model.imageSenders() }
         .frame(width: 500)
     }
 }

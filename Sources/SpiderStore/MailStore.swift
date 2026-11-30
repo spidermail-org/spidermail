@@ -111,6 +111,7 @@ public final class MailStore: Sendable {
         registerCorrectionsMigration(&m) // v9, MailStore+Corrections.swift
         registerSnoozeMigration(&m)   // v10, MailStore+Snooze.swift
         registerSearchMigration(&m)   // v11, MailStore+Search.swift
+        registerImageSenderMigration(&m) // v12, MailStore+ImageSenders.swift
         return m
     }
 
