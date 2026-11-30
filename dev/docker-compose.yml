@@ -1,0 +1,17 @@
+# Local test mail server for development. Accepts any login; user alice@spider.test / alice is preconfigured.
+# IMAP 3143 (plain), IMAPS 3993, SMTP 3025 (plain), SMTPS 3465. Data lives in memory only.
+services:
+  greenmail:
+    image: greenmail/standalone:2.1.15
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=alice:alice@spider.test
+        -Dgreenmail.users.login=email
+        -Dgreenmail.verbose
+    ports:
+      - "127.0.0.1:3025:3025"
+      - "127.0.0.1:3143:3143"
+      - "127.0.0.1:3465:3465"
+      - "127.0.0.1:3993:3993"

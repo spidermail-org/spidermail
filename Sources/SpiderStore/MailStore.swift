@@ -1,0 +1,121 @@
+import Foundation
+import GRDB
+import Security
+
+/// A message as stored locally. M0 keeps only what the list view and search need.
+public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "message"
+
+    public var id: Int64?
+    public var accountID: String
+    public var mailbox: String
+    public var uid: Int64
+    public var messageID: String?
+    public var subject: String
+    public var fromName: String
+    public var fromAddress: String
+    public var date: Date?
+    public var snippet: String
+
+    public init(
+        id: Int64? = nil, accountID: String, mailbox: String, uid: Int64, messageID: String?,
+        subject: String, fromName: String, fromAddress: String, date: Date?, snippet: String
+    ) {
+        self.id = id
+        self.accountID = accountID
+        self.mailbox = mailbox
+        self.uid = uid
+        self.messageID = messageID
+        self.subject = subject
+        self.fromName = fromName
+        self.fromAddress = fromAddress
+        self.date = date
+        self.snippet = snippet
+    }
+
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+/// Encrypted local mail store. The whole SQLite file is encrypted with SQLCipher;
+/// the key is supplied by the caller (the app keeps it in the Keychain).
+public final class MailStore: Sendable {
+    public let dbQueue: DatabaseQueue
+
+    public init(path: String, key: Data) throws {
+        precondition(key.count == 32, "MailStore key must be 32 bytes")
+        var config = Configuration()
+        config.prepareDatabase { db in
+            // Raw 256-bit key, skips SQLCipher's PBKDF2 (the key is already random, not a password).
+            try db.execute(sql: "PRAGMA key = \"x'\(key.hexString)'\"")
+        }
+        dbQueue = try DatabaseQueue(path: path, configuration: config)
+        try Self.migrator.migrate(dbQueue)
+    }
+
+    static var migrator: DatabaseMigrator {
+        var m = DatabaseMigrator()
+        m.registerMigration("v1") { db in
+            try db.create(table: "message") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("accountID", .text).notNull()
+                t.column("mailbox", .text).notNull()
+                t.column("uid", .integer).notNull()
+                t.column("messageID", .text)
+                t.column("subject", .text).notNull()
+                t.column("fromName", .text).notNull()
+                t.column("fromAddress", .text).notNull()
+                t.column("date", .datetime)
+                t.column("snippet", .text).notNull()
+                t.uniqueKey(["accountID", "mailbox", "uid"])
+            }
+            try db.create(index: "message_date", on: "message", columns: ["date"])
+            try db.create(virtualTable: "message_ft", using: FTS5()) { t in
+                t.synchronize(withTable: "message")
+                t.tokenizer = .unicode61()
+                t.column("subject")
+                t.column("fromName")
+                t.column("fromAddress")
+                t.column("snippet")
+            }
+        }
+        return m
+    }
+
+    /// Inserts or updates by (accountID, mailbox, uid).
+    public func upsert(_ messages: [StoredMessage]) throws {
+        try dbQueue.write { db in
+            for message in messages {
+                try message.upsert(db)
+            }
+        }
+    }
+
+    public func count() throws -> Int {
+        try dbQueue.read { try StoredMessage.fetchCount($0) }
+    }
+
+    /// Full-text search, newest first. `query` is user text; it is turned into an FTS5
+    /// prefix query so "invo north" matches "invoice from Northwind".
+    public func search(_ query: String, limit: Int = 50) throws -> [StoredMessage] {
+        guard let pattern = FTS5Pattern(matchingAllPrefixesIn: query) else { return [] }
+        return try dbQueue.read { db in
+            try StoredMessage.fetchAll(db, sql: """
+                SELECT message.* FROM message
+                JOIN message_ft ON message_ft.rowid = message.id AND message_ft MATCH ?
+                ORDER BY message.date DESC LIMIT ?
+                """, arguments: [pattern, limit])
+        }
+    }
+}
+
+extension Data {
+    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+
+    /// 32 random bytes from the system CSPRNG, for a new store key.
+    public static func randomStoreKey() -> Data {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        precondition(status == errSecSuccess, "SecRandomCopyBytes failed")
+        return Data(bytes)
+    }
+}
