@@ -1,0 +1,22 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: Fwd: Original
+Content-Type: multipart/mixed; boundary="MIX"
+
+--MIX
+Content-Type: text/plain
+
+Forwarding this.
+--MIX
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: Anna Roth <anna@studio.example>
+Subject: Original
+Date: Sun, 29 Nov 2026 09:00:00 +0000
+Content-Type: text/plain
+
+Inner body.
+--MIX--

@@ -1,0 +1,28 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: Newsletter with logo
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+
+Plain version.
+--ALT
+Content-Type: multipart/related; boundary="REL"
+
+--REL
+Content-Type: text/html; charset=utf-8
+
+<p>HTML version <img src="cid:logo@papier"></p>
+--REL
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-ID: <logo@papier>
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI
+7wAAAABJRU5ErkJggg==
+--REL--
+--ALT--

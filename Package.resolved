@@ -1,5 +1,5 @@
 {
-  "originHash" : "073a948feafa3fb2292ef5a9c8a12b1593279f9eee475a7edcd4799a4822d0a1",
+  "originHash" : "b4eee71cd1c44368aabc25aaf1978431a76114fb7c8e4fb4d65674365ea7d1b2",
   "pins" : [
     {
       "identity" : "sqlcipher.swift",
@@ -17,6 +17,15 @@
       "state" : {
         "revision" : "87e50f483c54e6efd60e885f7f5aa946cee68023",
         "version" : "1.2.1"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
       }
     },
     {
@@ -74,6 +83,15 @@
       }
     },
     {
+      "identity" : "swift-dotenv",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/thebarndog/swift-dotenv",
+      "state" : {
+        "revision" : "d13062940a3cdb2b13efa22ecc83b07b21c2e8dc",
+        "version" : "2.1.0"
+      }
+    },
+    {
       "identity" : "swift-http-structured-headers",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-http-structured-headers.git",
@@ -103,7 +121,7 @@
     {
       "identity" : "swift-nio",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-nio",
+      "location" : "https://github.com/apple/swift-nio.git",
       "state" : {
         "revision" : "b003027fc38b649a43e9aad77c3d4e4a2c5b6997",
         "version" : "2.105.2"
@@ -130,10 +148,9 @@
     {
       "identity" : "swift-nio-imap",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/swift-nio-imap.git",
+      "location" : "https://github.com/apple/swift-nio-imap",
       "state" : {
-        "revision" : "a136f54cf8bfc996103219ebdf34434f0fbc9311",
-        "version" : "0.5.0"
+        "revision" : "14ad3887dab9ca5aba38ee0ace18fddf40e9491f"
       }
     },
     {
@@ -170,6 +187,24 @@
       "state" : {
         "revision" : "640e5755b5826f4437eaeedd366fd776737db62c",
         "version" : "1.9.0"
+      }
+    },
+    {
+      "identity" : "swiftcross",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Cocoanetics/SwiftCross",
+      "state" : {
+        "revision" : "cc164b31ede7d2ee72af713b59c5d1f9be1556e0",
+        "version" : "1.2.0"
+      }
+    },
+    {
+      "identity" : "swiftmail",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Cocoanetics/SwiftMail.git",
+      "state" : {
+        "branch" : "7f7e930d6b66ca32bf203b96530607da651caf33",
+        "revision" : "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"
       }
     }
   ],

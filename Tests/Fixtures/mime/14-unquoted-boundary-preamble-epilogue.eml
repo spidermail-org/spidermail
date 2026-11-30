@@ -1,0 +1,14 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: Preamble
+Content-Type: multipart/mixed; BOUNDARY=simple-42
+
+This is a multi-part message in MIME format.
+--simple-42
+Content-Type: text/plain
+
+Real body.
+--simple-42--
+Epilogue junk that must be ignored.

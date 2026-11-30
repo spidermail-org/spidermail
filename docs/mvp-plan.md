@@ -64,8 +64,8 @@ SwiftUI + AppKit app (macOS 15+, Apple silicon; swift-nio-imap 0.5.0 requires ma
  ├─ UI layer           SwiftUI views, AppKit where needed (list perf, WKWebView host)
  ├─ App state          @Observable stores per account / mailbox / thread
  ├─ Sync engine        actor per account: IMAP connection pool, IDLE, UID/MODSEQ sync (CONDSTORE/QRESYNC when available)
- ├─ Mail protocol      IMAP + SMTP client (library choice is the M0 spike)
- ├─ MIME              parse, decode, build outgoing messages
+ ├─ Mail protocol      IMAP + SMTP via SwiftMail (BSD-2), behind our own facade (decided in M0)
+ ├─ MIME              SwiftMail's EML parser/serializer, checked against Tests/Fixtures/mime
  ├─ Privacy pipeline   HTML sanitiser -> tracker removal -> link cleaner -> WKContentRuleList (blocks remote loads)
  ├─ Store              GRDB + SQLCipher, FTS5 index, attachment blobs on disk (encrypted)
  ├─ Secrets            Keychain (passwords, OAuth tokens, DB key)

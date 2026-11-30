@@ -1,0 +1,20 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: Long filename
+Content-Type: multipart/mixed; boundary="MIX"
+
+--MIX
+Content-Type: text/plain
+
+Long name.
+--MIX
+Content-Type: application/pdf
+Content-Disposition: attachment;
+ filename*0*=UTF-8''Q4%20print%20run%20;
+ filename*1*=proofs%20%E2%80%93%20v3.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZmFrZQ==
+--MIX--

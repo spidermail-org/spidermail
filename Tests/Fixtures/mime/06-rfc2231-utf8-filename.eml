@@ -1,0 +1,18 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: CV attached
+Content-Type: multipart/mixed; boundary="MIX"
+
+--MIX
+Content-Type: text/plain; charset=utf-8
+
+See attached.
+--MIX
+Content-Type: application/pdf
+Content-Disposition: attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZmFrZQ==
+--MIX--

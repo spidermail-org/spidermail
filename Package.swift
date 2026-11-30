@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "SpiderMail",
-    platforms: [.macOS(.v15)],  // swift-nio-imap 0.5.0 requires macOS 15
+    platforms: [.macOS(.v15)],  // swift-nio-imap requires macOS 15
     products: [
         .library(name: "SpiderPrivacy", targets: ["SpiderPrivacy"]),
         .library(name: "SpiderStore", targets: ["SpiderStore"]),
@@ -13,7 +13,10 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "Vendor/GRDB"),  // GRDB 7.12.1 built against SQLCipher 4.20.0
-        .package(url: "https://github.com/apple/swift-nio-imap.git", exact: "0.5.0"),
+        // Pinned to the commit SwiftMail pins (SPM cannot mix a version and a revision of one package).
+        .package(url: "https://github.com/apple/swift-nio-imap", revision: "14ad3887dab9ca5aba38ee0ace18fddf40e9491f"),
+        // SwiftMail 1.18.0 (BSD-2-Clause): MIME parsing (and IMAP/SMTP, under evaluation).
+        .package(url: "https://github.com/Cocoanetics/SwiftMail.git", revision: "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.64.0"),
     ],
     targets: [
@@ -43,5 +46,13 @@ let package = Package(
         .testTarget(name: "SpiderPrivacyTests", dependencies: ["SpiderPrivacy"]),
         .testTarget(name: "SpiderStoreTests", dependencies: ["SpiderStore"]),
         .testTarget(name: "SpiderIMAPTests", dependencies: ["SpiderIMAP"]),
+        .testTarget(
+            name: "SpiderIntegrationTests",
+            dependencies: [.product(name: "SwiftMail", package: "SwiftMail")]
+        ),
+        .testTarget(
+            name: "SpiderMIMEEvalTests",
+            dependencies: [.product(name: "SwiftMail", package: "SwiftMail")]
+        ),
     ]
 )

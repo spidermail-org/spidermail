@@ -26,10 +26,35 @@
 ## Spike 4: headers
 - RFC 2047 encoded-word decoding (B and Q, any IANA charset, adjacent-word whitespace rule) and RFC 5322 date parsing in `MIMEHeader`. Bug found by the spike: `String(describing:)` on NIO types gives debug output; use their `String(_:)` initialisers.
 
+## Spike 5: MIME body parser -> SwiftMail 1.18.0 (Cocoanetics, BSD-2-Clause). PASSES CORPUS (branch `spike/swiftmail`)
+- Corpus: 15 hand-built ugly messages in `Tests/Fixtures/mime` (generator `dev/make-mime-fixtures.py`, expectations in `expectations.json`): no Content-Type, QP latin1 with soft breaks, windows-1252 8bit, base64 HTML, alternative+related with inline cid image, RFC 2231 UTF-8 and continued filenames, RFC 2047 filenames, LF-only, missing closing boundary, forwarded message/rfc822, Shift_JIS body + ISO-2022-JP subject, folded encoded subject, unquoted boundary with preamble/epilogue, mislabelled charset.
+- SwiftMail's `EMLParser`: 47/48 checks raw. Only gap: forwarded `message/rfc822` parts stay raw (no `embeddedMessageInfo`); re-parsing the part's data fixes it (done in the test). All 15 pass with that.
+- Other Swift MIME packages found (miximka/MimeParser, igorrendulic/MimeEmailParser) are small and unmaintained since 2020-2023. Not worth evaluating further.
+- **Packaging catch:** SwiftMail pins swift-nio-imap to a commit (`14ad388`, 25 Sep 2026, 22 commits behind 0.5.0), so (a) we must depend on SwiftMail by revision too (SPM rejects a tagged version that has a revision-pinned dependency), and (b) our own swift-nio-imap dependency must use the same commit. Done on the branch; everything still builds and the IMAP spike still passes.
+- It also pulls in swift-dotenv, swift-argument-parser and swift-testing 6.3.2 (for its CLI demos/tests). Resolves without conflicts; our tests still use the toolchain's Testing fine.
+
+## New finding: IMAPCommands has a hard 8 KiB response-line limit
+- `IMAPCommands` builds `IMAPClientHandler()` with the default `IMAPDefaults.lineLengthLimit` (8,192 bytes) and exposes no setting. SwiftMail's notes say single lines over that (e.g. BODYSTRUCTURE of a message with dozens of attachments) fail with PayloadTooLargeError.
+- Options: drop to the `NIOIMAP` channel-handler layer (configurable limit), patch upstream, or use SwiftMail's IMAP layer, which already does this plus IDLE, CONDSTORE, Gmail extensions, re-auth and SMTP.
+
+## Competitor noted
+- henrikogaard/brev (MIT): "native, local-first mail client for macOS & iOS". Same positioning as ours, open source. Worth a proper look before M5.
+
+## Decision (2026-11-30): SwiftMail for IMAP, SMTP and MIME (option A)
+- Wrapped behind our own facade in M1 so it can be forked or replaced; the IMAPCommands-based `SpiderIMAP` spike code gets rewritten on top of SwiftMail then.
+- Pinned by commit: SwiftMail 1.18.0 = `3b09f6e` (not the tag object `7f7e930`), swift-nio-imap = `14ad388` (SwiftMail's pin).
+
+## Spike 6: SwiftMail IMAP + SMTP against GreenMail. PASSES
+- `Tests/SpiderIntegrationTests` (skipped unless `SPIDER_GREENMAIL=1`).
+- SMTP send -> IMAP fetch round trip: non-ASCII subject and sender name, HTML body, UTF-8 attachment filename and bytes all intact.
+- IDLE: EXISTS event 0.28 s after sending, locally.
+- Response buffer defaults to 1 MiB (`IMAPServer.defaultResponseBufferLimit`), so the 8 KiB IMAPCommands limit does not apply.
+- Also available, not yet exercised: QRESYNC/CONDSTORE resync helpers, reconnect policy, named parallel connections, XOAUTH2 for IMAP and SMTP, APPEND for drafts, Outlook .msg parsing.
+- Gmail: `fetchGmailAttributes` reads labels/thread IDs on named connections, but the README marks X-GM-EXT-1 as not implemented, so changing labels needs checking before we rely on it. My earlier "Gmail labels and threads" claim was too broad.
+
 ## Still open in M0
-1. **SMTP**: no library chosen. Options: write a small SMTP client on SwiftNIO (+NIOSSL), or evaluate existing packages. SMTP is a small protocol; own client is likely the right call.
-2. **MIME body parser** (multipart, transfer encodings, charsets, attachments): evaluate existing Swift packages vs writing our own; needs an ugly-mail fixture corpus either way.
-3. **HTML parser** for the privacy pipeline (see Spike 3).
+1. **HTML parser** for the privacy pipeline (see Spike 3).
+2. **Real providers** with an app password (see Spike 4 instructions), now through SwiftMail.
 4. **Real providers**: run the spike against your own Gmail / iCloud / Fastmail with an app password. You do this yourself; credentials only go through environment variables:
    ```
    SPIDER_IMAP_HOST=imap.gmail.com SPIDER_IMAP_USER=you@gmail.com SPIDER_IMAP_PASS='app password' swift run spider-spike invoice

@@ -1,0 +1,88 @@
+{
+  "01-no-content-type": {
+    "subject": "No content type",
+    "text_contains": "Hello plain world.",
+    "attachments": []
+  },
+  "02-quoted-printable-latin1": {
+    "subject": "QP latin1",
+    "text_contains": "Café crème, softbreak joined.",
+    "attachments": []
+  },
+  "03-windows-1252-8bit": {
+    "subject": "Smart quotes",
+    "text_contains": "He said “ship it” – then left.",
+    "attachments": []
+  },
+  "04-base64-utf8-html": {
+    "subject": "Base64 HTML",
+    "html_contains": "Grüße aus Berlin",
+    "attachments": []
+  },
+  "05-alternative-with-related-inline-image": {
+    "subject": "Newsletter with logo",
+    "text_contains": "Plain version.",
+    "html_contains": "HTML version",
+    "attachments": [],
+    "inline_cids": [
+      "logo@papier"
+    ]
+  },
+  "06-rfc2231-utf8-filename": {
+    "subject": "CV attached",
+    "text_contains": "See attached.",
+    "attachments": [
+      "résumé.pdf"
+    ]
+  },
+  "07-rfc2231-continuations": {
+    "subject": "Long filename",
+    "text_contains": "Long name.",
+    "attachments": [
+      "Q4 print run proofs – v3.pdf"
+    ]
+  },
+  "08-rfc2047-encoded-filename": {
+    "subject": "Outlook style name",
+    "text_contains": "Encoded-word name.",
+    "attachments": [
+      "Förslag.pdf"
+    ]
+  },
+  "09-lf-only-line-endings": {
+    "subject": "LF only",
+    "text_contains": "Unix line endings.",
+    "attachments": []
+  },
+  "10-missing-closing-boundary": {
+    "subject": "Truncated",
+    "text_contains": "Sender forgot the end.",
+    "attachments": []
+  },
+  "11-forwarded-message-rfc822": {
+    "subject": "Fwd: Original",
+    "text_contains": "Forwarding this.",
+    "embedded_subject": "Original"
+  },
+  "12-shift-jis": {
+    "subject": "日本語",
+    "text_contains": "日本語のメールです。",
+    "attachments": []
+  },
+  "13-folded-encoded-subject": {
+    "subject": "Förslag för tryck – v2",
+    "text_contains": "Folded.",
+    "attachments": []
+  },
+  "14-unquoted-boundary-preamble-epilogue": {
+    "subject": "Preamble",
+    "text_contains": "Real body.",
+    "text_not_contains": "Epilogue",
+    "attachments": []
+  },
+  "15-mislabelled-charset": {
+    "subject": "Mislabelled",
+    "text_contains": "naïve café",
+    "attachments": []
+  }
+}

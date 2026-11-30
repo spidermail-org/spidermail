@@ -1,0 +1,18 @@
+From: Elin Lindqvist <elin@northwind.example>
+To: alice@spider.test
+Date: Mon, 30 Nov 2026 11:22:01 +0000
+MIME-Version: 1.0
+Subject: Outlook style name
+Content-Type: multipart/mixed; boundary="MIX"
+
+--MIX
+Content-Type: text/plain
+
+Encoded-word name.
+--MIX
+Content-Type: application/pdf; name="=?UTF-8?B?RsO2cnNsYWcucGRm?="
+Content-Disposition: attachment; filename="=?UTF-8?B?RsO2cnNsYWcucGRm?="
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZmFrZQ==
+--MIX--
