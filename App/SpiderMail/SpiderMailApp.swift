@@ -1,8 +1,13 @@
+import SpiderSync
 import SwiftUI
 
 @main
 struct SpiderMailApp: App {
     @State private var model = AppModel()
+
+    init() {
+        _ = SpiderLogging.bootstrap  // warnings and errors only; library info logs include server hosts
+    }
 
     var body: some Scene {
         WindowGroup("Spider Mail") {

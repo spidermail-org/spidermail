@@ -7,7 +7,12 @@ import SwiftMail
 ///
 /// The store is the only read model for the UI: sync writes to it, views read from it.
 /// M1 scope: folder list, new mail, flag changes, server-side deletions, UIDVALIDITY resets,
-/// on-demand bodies. Not yet: CONDSTORE/QRESYNC fast paths, IDLE loop, outbox for local changes.
+/// on-demand bodies, IDLE push. Not yet: CONDSTORE/QRESYNC fast paths, outbox for local changes.
+///
+/// IMAP commands act on whichever folder is selected on the connection, and actors are
+/// re-entrant at every `await`. Every operation that talks to the server therefore runs
+/// inside `exclusive { }`, so a select and the commands that depend on it are never
+/// interleaved with another operation's select.
 public actor AccountSyncer {
     public let accountID: String
     let store: MailStore
@@ -15,6 +20,8 @@ public actor AccountSyncer {
     let pipeline: MailHTMLPipeline
     let initialWindow: Int
     private var selectedFolder: String?
+    private var sessionBusy = false
+    private var sessionWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
         accountID: String, store: MailStore, session: any IMAPSession,
@@ -44,7 +51,7 @@ public actor AccountSyncer {
 
     @discardableResult
     public func syncFolderList() async throws -> [StoredFolder] {
-        let remote = try await session.listFolders()
+        let remote = try await exclusive { try await session.listFolders() }
         try store.upsertFolders(remote.map {
             StoredFolder(accountID: accountID, name: $0.name, role: $0.role?.rawValue, selectable: $0.selectable)
         })
@@ -54,6 +61,10 @@ public actor AccountSyncer {
     // MARK: Messages
 
     public func syncFolder(_ name: String) async throws -> FolderReport {
+        try await exclusive { try await syncFolderLocked(name) }
+    }
+
+    private func syncFolderLocked(_ name: String) async throws -> FolderReport {
         guard var folder = try store.folder(accountID: accountID, name: name) else { throw SyncError.unknownFolder(name) }
         var report = FolderReport(folder: name)
         let status = try await select(name)
@@ -145,8 +156,10 @@ public actor AccountSyncer {
         else { throw SyncError.unknownMessage(uid: uid) }
         if let cached = try store.body(messageRowID: rowID) { return cached }
 
-        _ = try await select(mailbox)
-        let raw = try await session.fetchRawMessage(uid: UInt32(uid))
+        let raw = try await exclusive {
+            _ = try await select(mailbox)
+            return try await session.fetchRawMessage(uid: UInt32(uid))
+        }
         let body = try Self.render(raw: raw, messageRowID: rowID, pipeline: pipeline, allowRemoteContent: false)
         try store.saveBody(body)
         try store.setSnippet(messageRowID: rowID, Self.snippet(text: body.text, html: body.html))
@@ -178,6 +191,20 @@ public actor AccountSyncer {
         let source = text ?? html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
         let collapsed = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(collapsed.prefix(200))
+    }
+
+    /// Runs `operation` with the IMAP session to itself (FIFO). Not re-entrant: never call
+    /// `exclusive` from inside an operation.
+    private func exclusive<T>(_ operation: () async throws -> T) async throws -> T {
+        if sessionBusy {
+            await withCheckedContinuation { sessionWaiters.append($0) }
+        } else {
+            sessionBusy = true
+        }
+        defer {
+            if sessionWaiters.isEmpty { sessionBusy = false } else { sessionWaiters.removeFirst().resume() }
+        }
+        return try await operation()
     }
 
     private func select(_ name: String) async throws -> FolderStatus {

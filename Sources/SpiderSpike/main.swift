@@ -18,6 +18,7 @@ import SpiderSync
 // Optional: SPIDER_FOLDER (default INBOX), SPIDER_WINDOW (newest N headers, default 50),
 //           SPIDER_BODIES (download N newest bodies, default 5), SPIDER_IMAP_SECURITY=tls|starttls|plain.
 
+_ = SpiderLogging.bootstrap
 let env = ProcessInfo.processInfo.environment
 func required(_ key: String) -> String {
     guard let value = env[key], !value.isEmpty else {

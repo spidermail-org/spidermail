@@ -44,7 +44,11 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - Sync logic is tested against `FakeIMAPSession` (Tests/SpiderSyncTests), an in-memory server that can deliver, flag, expunge and renumber. Add a fake-server test for every sync rule.
 - Push: `IMAPSession.watch(folder:)` (SwiftMail IDLE on its own connection) yields a coalescing signal (at most one pending); `AccountSyncer.push(folder:)` turns signals into syncs. The app watches only the selected folder.
 - App (`App/SpiderMail`): `AppModel` (@MainActor @Observable) owns store, session and syncer and re-reads the store after each sync. Non-secret account settings in `accounts.json`; IMAP password and the store key in the Keychain. `MessageWebView`: JS off, non-persistent data store, content rule list blocking all network loads unless "Load Images", link clicks go to the default browser. Sandbox entitlements: app-sandbox + network.client only.
-- Still to build in M1: CONDSTORE/QRESYNC fast path, cid: inline images in the reader (needs a WKURLSchemeHandler), sync of folders other than the selected one, quieter logging (SwiftMail logs host/mailbox at info level to stdout). Later: outbox for local mutations (optimistic apply + rollback); all networking through one module so the network ledger cannot be bypassed.
+- `AccountSyncer` serialises every server operation with `exclusive { }` (async FIFO lock): IMAP commands act on the selected folder and actors are re-entrant at `await`, so without it two operations interleave their SELECTs and run against the wrong folder (this deleted real local messages in a test). Any new method that talks to the server must go through `exclusive`, and must not nest it.
+- The app keeps two IDLE watches at most: INBOX always, plus the selected folder if it is not INBOX.
+- Inline `cid:` images: `InlineImages.extract(fromRaw:)` + `CidSchemeHandler` in the reader (images only, no SVG, never network).
+- Logging: `SpiderLogging.bootstrap` (call once at launch) writes warnings and errors only to stderr; `SPIDER_LOG_LEVEL=debug` for more. SwiftMail's info logs contain server hosts and folder names.
+- Still to build in M1: CONDSTORE/QRESYNC fast path. M2: outbox for local mutations (optimistic apply + rollback); all networking through one module so the network ledger cannot be bypassed.
 
 ## Gotchas
 - Minimum is **macOS 15** because SwiftMail / swift-nio-imap require it.

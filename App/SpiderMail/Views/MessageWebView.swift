@@ -1,4 +1,5 @@
 import AppKit
+import SpiderSync
 import SwiftUI
 import WebKit
 
@@ -9,6 +10,8 @@ struct MessageWebView: NSViewRepresentable {
     let html: String
     /// True only after "Load Images"; the HTML then contains remote image URLs (never trackers).
     let allowRemote: Bool
+    /// Images embedded in the message, served for `cid:` URLs without touching the network.
+    let inlineImages: [String: InlineImage]
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -16,6 +19,7 @@ struct MessageWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.setURLSchemeHandler(context.coordinator.cidHandler, forURLScheme: "cid")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.setValue(false, forKey: "drawsBackground")
@@ -23,6 +27,7 @@ struct MessageWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: WKWebView, context: Context) {
+        context.coordinator.cidHandler.images = inlineImages
         let document = Self.wrap(html)
         let state = Coordinator.Loaded(document: document, allowRemote: allowRemote)
         guard context.coordinator.loaded != state else { return }
@@ -60,6 +65,7 @@ struct MessageWebView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         struct Loaded: Equatable { var document: String; var allowRemote: Bool }
         var loaded: Loaded?
+        let cidHandler = CidSchemeHandler()
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
@@ -73,4 +79,22 @@ struct MessageWebView: NSViewRepresentable {
             decisionHandler(action.navigationType == .other && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
         }
     }
+}
+
+/// Answers `cid:` requests from the current message's own inline images. Unknown IDs fail;
+/// nothing is ever fetched from the network.
+final class CidSchemeHandler: NSObject, WKURLSchemeHandler {
+    var images: [String: InlineImage] = [:]
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        guard let url = task.request.url, let id = InlineImages.contentID(from: url), let image = images[id] else {
+            task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        task.didReceive(URLResponse(url: url, mimeType: image.mimeType, expectedContentLength: image.data.count, textEncodingName: nil))
+        task.didReceive(image.data)
+        task.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
 }

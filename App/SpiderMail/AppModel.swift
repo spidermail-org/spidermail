@@ -13,6 +13,7 @@ final class AppModel {
     private(set) var unread: [String: Int] = [:]
     private(set) var messages: [StoredMessage] = []
     private(set) var body: StoredBody?
+    private(set) var inlineImages: [String: InlineImage] = [:]
     private(set) var status = ""
     private(set) var lastError: String?
     var showAddAccount = false
@@ -29,6 +30,8 @@ final class AppModel {
     private var session: SwiftMailIMAPSession?
     private var syncer: AccountSyncer?
     private var pushTask: Task<Void, Never>?
+    private var inboxTask: Task<Void, Never>?
+    private var inboxName: String?
     private var bodyTask: Task<Void, Never>?
 
     // MARK: Startup and accounts
@@ -80,7 +83,9 @@ final class AppModel {
         status = "Loading folders..."
         try await syncer.syncFolderList()
         reloadFolders()
-        selectedFolder = folders.first { $0.role == "inbox" }?.name ?? folders.first?.name
+        inboxName = folders.first { $0.role == "inbox" }?.name
+        startInboxWatch()
+        selectedFolder = inboxName ?? folders.first?.name
     }
 
     private func openStore() throws -> MailStore {
@@ -118,11 +123,32 @@ final class AppModel {
         unread[folder] = (try? store.unreadCount(accountID: account.id, mailbox: folder)) ?? 0
     }
 
+    /// The inbox stays live (IDLE) whatever folder is on screen, so its unread count is current.
+    private func startInboxWatch() {
+        inboxTask?.cancel()
+        guard let syncer, let inbox = inboxName else { return }
+        inboxTask = Task { [weak self] in
+            do {
+                for try await report in syncer.push(folder: inbox) {
+                    guard let self, let store = self.store, let account = self.account else { return }
+                    self.unread[inbox] = (try? store.unreadCount(accountID: account.id, mailbox: inbox)) ?? 0
+                    if self.selectedFolder == inbox {
+                        self.reloadMessages()
+                        self.status = report.added > 0 ? "\(report.added) new in \(inbox)" : "\(inbox) up to date"
+                    }
+                }
+            } catch {
+                self?.report(error)
+            }
+        }
+    }
+
     private func folderChanged() {
         selectedMessageID = nil
         reloadMessages()
         pushTask?.cancel()
-        guard let syncer, let folder = selectedFolder else { return }
+        // The inbox already has its own watch; other folders get one while they are on screen.
+        guard let syncer, let folder = selectedFolder, folder != inboxName else { return }
         status = "Syncing \(folder)..."
         // One IDLE watch, on the folder being looked at. The first report is the catch-up sync.
         pushTask = Task { [weak self] in
@@ -142,6 +168,7 @@ final class AppModel {
 
     private func messageChanged() {
         body = nil
+        inlineImages = [:]
         bodyTask?.cancel()
         guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
         bodyTask = Task { [weak self] in
@@ -149,6 +176,7 @@ final class AppModel {
                 let body = try await syncer.body(mailbox: folder, uid: message.uid)
                 guard let self, self.selectedMessageID == message.id else { return }
                 self.body = body
+                self.inlineImages = InlineImages.extract(fromRaw: body.raw)
                 self.reloadMessages()  // snippet is filled in once the body is downloaded
             } catch {
                 self?.report(error)

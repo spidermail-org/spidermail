@@ -62,7 +62,7 @@ struct ReaderView: View {
     @ViewBuilder
     func content(_ body: StoredBody) -> some View {
         if let html = body.html {
-            MessageWebView(html: html, allowRemote: body.remoteBlocked == 0)
+            MessageWebView(html: html, allowRemote: body.remoteBlocked == 0, inlineImages: model.inlineImages)
         } else {
             ScrollView {
                 Text(body.text ?? "")

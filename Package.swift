@@ -16,6 +16,8 @@ let package = Package(
         // SwiftMail 1.18.0 (BSD-2-Clause): IMAP, SMTP and MIME. Pinned by commit because it pins
         // swift-nio-imap by revision; see CLAUDE.md before bumping.
         .package(url: "https://github.com/Cocoanetics/SwiftMail.git", revision: "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"),
+        // swift-log (Apache-2.0): already used by SwiftMail; we only configure its output.
+        .package(url: "https://github.com/apple/swift-log.git", from: "1.11.0"),
         // SwiftSoup (MIT): HTML parsing for the privacy pipeline.
         .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
     ],
@@ -36,6 +38,7 @@ let package = Package(
             dependencies: [
                 "SpiderStore", "SpiderPrivacy",
                 .product(name: "SwiftMail", package: "SwiftMail"),
+                .product(name: "Logging", package: "swift-log"),
             ]
         ),
         // CLI: sync a real or test account into a throwaway encrypted store and report.

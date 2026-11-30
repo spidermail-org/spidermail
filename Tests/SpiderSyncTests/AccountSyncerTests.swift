@@ -56,8 +56,13 @@ actor FakeIMAPSession: IMAPSession {
     func listFolders() async throws -> [RemoteFolder] {
         folders.keys.sorted().map { RemoteFolder(name: $0, role: $0 == "INBOX" ? .inbox : nil, selectable: true) }
     }
+    /// When set, select() suspends briefly so concurrent callers can interleave (as on a real network).
+    var selectDelay: Duration?
+    func setSelectDelay(_ d: Duration?) { selectDelay = d }
+
     func select(_ folder: String) async throws -> FolderStatus {
         selected = folder
+        if let selectDelay { try await Task.sleep(for: selectDelay) }
         let f = folders[folder]!
         return FolderStatus(uidValidity: f.uidValidity, uidNext: f.nextUID, messageCount: f.messages.count, highestModSeq: nil)
     }
@@ -222,9 +227,52 @@ actor FakeIMAPSession: IMAPSession {
         #expect(await server.stoppedWatches >= 1)
     }
 
+    @Test func concurrentOperationsNeverUseTheWrongFolder() async throws {
+        // Same UID in two folders, different content: a body fetched from the wrong folder shows up.
+        // INBOX has UIDs 1-2, Receipts only UID 1: an INBOX sync that runs against Receipts
+        // would wrongly "see" INBOX UID 2 deleted.
+        await server.deliver("Inbox one")
+        await server.deliver("Inbox two")
+        await server.deliver("Receipts one", to: "Receipts")
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        _ = try await s.syncFolder("Receipts")
+        await server.setSelectDelay(.milliseconds(20))
+
+        for _ in 0..<5 {
+            async let inboxSync = s.syncFolder("INBOX")
+            async let receiptsBody = s.body(mailbox: "Receipts", uid: 1)
+            _ = try await inboxSync
+            let body = try await receiptsBody
+            #expect(body.text?.contains("Receipts one") == true, "body came from the wrong folder: \(body.text ?? "nil")")
+            #expect(try localUIDs() == [1, 2], "INBOX sync ran against another folder")
+            try await store.dbQueue.write { try $0.execute(sql: "DELETE FROM message_body") }  // force a refetch next round
+        }
+    }
+
     @Test func unknownFolderThrows() async throws {
         await #expect(throws: AccountSyncer.SyncError.unknownFolder("Nope")) {
             _ = try await syncer().syncFolder("Nope")
         }
+    }
+}
+
+@Suite struct InlineImagesTests {
+    static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/mime")
+
+    @Test func extractsCidImageFromRelatedPart() throws {
+        let raw = try Data(contentsOf: Self.fixtures.appendingPathComponent("05-alternative-with-related-inline-image.eml"))
+        let images = InlineImages.extract(fromRaw: raw)
+        #expect(Array(images.keys) == ["logo@papier"])
+        #expect(images["logo@papier"]?.mimeType == "image/png")
+        #expect(images["logo@papier"]?.data.starts(with: [0x89, 0x50, 0x4E, 0x47]) == true)  // PNG signature
+    }
+
+    @Test func contentIDFromURL() {
+        #expect(InlineImages.contentID(from: URL(string: "cid:logo@papier")!) == "logo@papier")
+        #expect(InlineImages.contentID(from: URL(string: "cid:image001.png%4001D9")!) == "image001.png@01D9")
+        #expect(InlineImages.contentID(from: URL(string: "https://x.example/a.png")!) == nil)
     }
 }
