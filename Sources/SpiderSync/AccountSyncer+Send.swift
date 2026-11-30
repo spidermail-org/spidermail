@@ -50,6 +50,38 @@ extension AccountSyncer {
         return (try OutgoingMessage.decoded(record.payload), record.note)
     }
 
+    /// Deletes a draft here and (through the outbox) its copy on the server.
+    public func discardDraft(id: Int64) throws {
+        try removeServerCopy(ofDraft: id)
+        try store.deleteDraft(id: id)
+    }
+
+    /// Puts the current version of a draft in the server's Drafts folder and queues removal of
+    /// the previous copy, so other devices see it. Skipped when there is no Drafts folder or the
+    /// server lacks UIDPLUS (without the new UID the old copy could never be removed, and
+    /// copies would pile up). Returns false when skipped.
+    @discardableResult
+    public func mirrorDraft(id: Int64) async throws -> Bool {
+        guard let record = try store.draft(id: id),
+              let draftsFolder = try store.folders(accountID: accountID).first(where: { $0.role == FolderRole.drafts.rawValue })?.name,
+              await session.supportsUIDPlus()
+        else { return false }
+        let message = try OutgoingMessage.decoded(record.payload)
+        guard let newUID = try await exclusive({ try await session.appendDraft(message, to: draftsFolder) }) else { return false }
+        if let oldUID = record.serverUID, let oldFolder = record.serverFolder {
+            try store.enqueue(PendingChange(accountID: accountID, mailbox: oldFolder, kind: .expunge, uids: [oldUID]))
+        }
+        try store.setDraftServerCopy(id: id, folder: draftsFolder, uid: Int64(newUID))
+        return true
+    }
+
+    /// Queues deletion of a draft's server copy, if it has one.
+    func removeServerCopy(ofDraft id: Int64) throws {
+        guard let record = try store.draft(id: id), let uid = record.serverUID, let folder = record.serverFolder else { return }
+        try store.enqueue(PendingChange(accountID: accountID, mailbox: folder, kind: .expunge, uids: [uid]))
+        try store.setDraftServerCopy(id: id, folder: nil, uid: nil)
+    }
+
     // MARK: Sending
 
     /// Moves a message (and its draft, if any) into the outgoing queue. Nothing is sent before
@@ -57,6 +89,7 @@ extension AccountSyncer {
     public func queueSend(_ message: OutgoingMessage, fromDraft draftID: Int64?, delay: TimeInterval = defaultUndoSendDelay) throws -> SendTicket {
         guard smtp != nil else { throw SendError.noSMTP }
         guard !message.allRecipients.isEmpty else { throw SendError.noRecipients }
+        if let draftID { try removeServerCopy(ofDraft: draftID) }
         let record = try store.queueOutgoing(accountID: accountID, payload: message.encoded(),
                                              notBefore: Date().addingTimeInterval(delay), replacingDraft: draftID)
         return SendTicket(outgoingID: record.id!)

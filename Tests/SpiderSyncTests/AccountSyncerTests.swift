@@ -61,6 +61,8 @@ actor FakeIMAPSession: IMAPSession {
             case "[Gmail]/All Mail": .all
             case "Trash": .trash
             case "Sent": .sent
+            case "Drafts": .drafts
+            case "Junk": .junk
             default: nil
             }
             return RemoteFolder(name: name, role: role, selectable: true)
@@ -127,6 +129,29 @@ actor FakeIMAPSession: IMAPSession {
         }
         notify(source)
         notify(folder)
+    }
+
+    var uidPlus = true
+    func setUIDPlus(_ on: Bool) { uidPlus = on }
+    func supportsUIDPlus() async -> Bool { uidPlus }
+
+    var failDeleteCalls = 0
+    func setDeleteFailures(_ n: Int) { failDeleteCalls = n }
+    func deletePermanently(uids: [UInt32]) async throws {
+        if failDeleteCalls > 0 { failDeleteCalls -= 1; throw InjectedFailure() }
+        for uid in uids { folders[selected!]?.messages[uid] = nil }
+        notify(selected!)
+    }
+
+    func appendDraft(_ message: OutgoingMessage, to folder: String) async throws -> UInt32? {
+        guard folders[folder] != nil else { throw InjectedFailure() }
+        let uid = folders[folder]!.nextUID
+        folders[folder]!.nextUID += 1
+        let header = RemoteHeader(uid: uid, messageID: message.messageID, subject: message.subject,
+                                  fromName: message.from.name ?? "", fromAddress: message.from.address, date: Date(), seen: true)
+        folders[folder]!.messages[uid] = (header, Data())
+        notify(folder)
+        return uidPlus ? uid : nil
     }
 
     private(set) var sentCopies: [(folder: String, message: OutgoingMessage)] = []

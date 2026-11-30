@@ -42,13 +42,19 @@ public struct DraftRecord: Codable, Equatable, Sendable, FetchableRecord, Mutabl
     public var payload: Data
     public var note: String?
     public var updatedAt: Date
+    /// Where the latest copy of this draft lives on the server (v5), so it can be replaced.
+    public var serverFolder: String?
+    public var serverUID: Int64?
 
-    public init(id: Int64? = nil, accountID: String, payload: Data, note: String? = nil) {
+    public init(id: Int64? = nil, accountID: String, payload: Data, note: String? = nil,
+                serverFolder: String? = nil, serverUID: Int64? = nil) {
         self.id = id
         self.accountID = accountID
         self.payload = payload
         self.note = note
         self.updatedAt = Date()
+        self.serverFolder = serverFolder
+        self.serverUID = serverUID
     }
 
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
@@ -75,17 +81,37 @@ extension MailStore {
                 t.column("updatedAt", .datetime).notNull()
             }
         }
+        m.registerMigration("v5-server-drafts") { db in
+            try db.alter(table: "draft") { t in
+                t.add(column: "serverFolder", .text)
+                t.add(column: "serverUID", .integer)
+            }
+        }
+    }
+
+    /// Records where the newest server copy of a draft is.
+    public func setDraftServerCopy(id: Int64, folder: String?, uid: Int64?) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE draft SET serverFolder = ?, serverUID = ? WHERE id = ?", arguments: [folder, uid, id])
+        }
     }
 
     // MARK: Drafts
 
-    /// Inserts or updates a draft; returns it with its ID.
+    /// Inserts a new draft, or updates only the content of an existing one. The server-copy
+    /// columns and the note are kept: autosave must not forget where the server copy is.
     @discardableResult
     public func saveDraft(_ draft: DraftRecord) throws -> DraftRecord {
         try dbQueue.write { db in
+            if let id = draft.id, var existing = try DraftRecord.fetchOne(db, key: id) {
+                existing.payload = draft.payload
+                existing.updatedAt = Date()
+                try existing.update(db)
+                return existing
+            }
             var d = draft
             d.updatedAt = Date()
-            try d.save(db)
+            try d.insert(db)
             return d
         }
     }

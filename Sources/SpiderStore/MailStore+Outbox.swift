@@ -8,15 +8,20 @@ public struct PendingChange: Codable, Equatable, Sendable, FetchableRecord, Muta
 
     public enum Kind: String, Codable, Sendable {
         case markSeen, markUnseen, flag, unflag, move
+        /// \\Deleted + UID EXPUNGE: permanent, never undoable once sent.
+        case expunge
 
         public var isMove: Bool { self == .move }
+        /// Moves and permanent deletes hide their messages until the server confirms.
+        public var hidesMessages: Bool { self == .move || self == .expunge }
+        public var isFlagChange: Bool { !hidesMessages }
         public var inverse: Kind? {
             switch self {
             case .markSeen: .markUnseen
             case .markUnseen: .markSeen
             case .flag: .unflag
             case .unflag: .flag
-            case .move: nil
+            case .move, .expunge: nil
             }
         }
     }
@@ -87,7 +92,7 @@ extension MailStore {
             case .markUnseen: try messages.updateAll(db, Column("seen").set(to: false))
             case .flag: try messages.updateAll(db, Column("flagged").set(to: true))
             case .unflag: try messages.updateAll(db, Column("flagged").set(to: false))
-            case .move: try messages.updateAll(db, Column("hiddenByChange").set(to: change.id))
+            case .move, .expunge: try messages.updateAll(db, Column("hiddenByChange").set(to: change.id))
             }
             return change
         }
@@ -123,7 +128,7 @@ extension MailStore {
     /// next sync brings the messages back under their new UIDs.
     public func completeChange(_ change: PendingChange) throws {
         try dbQueue.write { db in
-            if change.kind.isMove, let id = change.id {
+            if change.kind.hidesMessages, let id = change.id {
                 _ = try StoredMessage.filter(Column("hiddenByChange") == id).deleteAll(db)
             }
             _ = try change.delete(db)
@@ -150,9 +155,9 @@ extension MailStore {
     public func uidsWithPendingFlagChanges(accountID: String, mailbox: String) throws -> Set<Int64> {
         try dbQueue.read { db in
             let changes = try PendingChange
-                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && Column("kind") != PendingChange.Kind.move.rawValue)
+                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox)
                 .fetchAll(db)
-            return Set(changes.flatMap(\.uids))
+            return Set(changes.filter(\.kind.isFlagChange).flatMap(\.uids))
         }
     }
 }

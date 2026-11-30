@@ -96,6 +96,27 @@ public final class SwiftMailIMAPSession: IMAPSession {
         try await server.move(messages: UIDSet(uids.map { UID($0) }), to: folder)
     }
 
+    public func supportsUIDPlus() async -> Bool { await server.supportsUIDPlus }
+
+    public struct NotSupported: Error, CustomStringConvertible {
+        public let description: String
+    }
+
+    public func deletePermanently(uids: [UInt32]) async throws {
+        guard !uids.isEmpty else { return }
+        // Without UIDPLUS, EXPUNGE would also remove anything another client marked \\Deleted.
+        guard await server.supportsUIDPlus else {
+            throw NotSupported(description: "This server cannot delete specific messages safely (no UIDPLUS).")
+        }
+        let set = UIDSet(uids.map { UID($0) })
+        try await server.store(flags: [.deleted], on: set, operation: .add)
+        try await server.expunge(messages: set)
+    }
+
+    public func appendDraft(_ message: OutgoingMessage, to folder: String) async throws -> UInt32? {
+        try await server.append(email: message.swiftMailEmail, to: folder, flags: [.draft, .seen]).firstUID?.value
+    }
+
     public func appendSentCopy(_ message: OutgoingMessage, to folder: String) async throws {
         // Same Email model as the SMTP send; SwiftMail keeps the Bcc header in the stored copy.
         try await server.append(email: message.swiftMailEmail, to: folder, flags: [.seen])

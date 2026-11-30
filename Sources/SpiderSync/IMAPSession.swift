@@ -141,6 +141,13 @@ public protocol IMAPSession: Sendable {
     /// Moves messages from the selected folder. NOT idempotent: a failure may leave the move
     /// partly done, so callers must not retry blindly.
     func move(uids: [UInt32], to folder: String) async throws
+    /// Whether the server supports UIDPLUS: APPEND reports the new UID and UID EXPUNGE can
+    /// delete exactly the messages we name. Required for permanent delete and server drafts.
+    func supportsUIDPlus() async -> Bool
+    /// Marks messages \\Deleted and expunges exactly those UIDs. Permanent. Requires UIDPLUS.
+    func deletePermanently(uids: [UInt32]) async throws
+    /// Appends a draft (flagged \\Draft and \\Seen) to `folder`; returns its UID.
+    func appendDraft(_ message: OutgoingMessage, to folder: String) async throws -> UInt32?
     /// Stores a copy of a sent message (marked read) in `folder`, normally the Sent folder.
     func appendSentCopy(_ message: OutgoingMessage, to folder: String) async throws
     /// Push notifications for one folder (IMAP IDLE on a separate connection). The stream

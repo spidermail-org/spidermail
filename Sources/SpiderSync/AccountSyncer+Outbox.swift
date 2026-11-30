@@ -7,6 +7,8 @@ public enum MailAction: Sendable, Equatable {
     case flag(Bool)
     case archive
     case trash
+    /// Only from Trash or Junk. Not undoable: the UI must confirm first.
+    case deletePermanently
 }
 
 /// Handle for undoing an action.
@@ -31,6 +33,7 @@ extension AccountSyncer {
         case noTrashFolder
         case alreadyInFolder(String)
         case nothingSelected
+        case onlyFromTrash
 
         public var description: String {
             switch self {
@@ -38,6 +41,7 @@ extension AccountSyncer {
             case .noTrashFolder: "This account has no Trash folder."
             case .alreadyInFolder(let f): "Already in \(f)."
             case .nothingSelected: "No messages selected."
+            case .onlyFromTrash: "Messages can only be deleted permanently from Trash or Junk."
             }
         }
     }
@@ -58,6 +62,10 @@ extension AccountSyncer {
             let target = try destination(for: action, from: mailbox)
             change = PendingChange(accountID: accountID, mailbox: mailbox, kind: .move, uids: uids, target: target,
                                    notBefore: Date().addingTimeInterval(undoWindow))
+        case .deletePermanently:
+            let role = try store.folder(accountID: accountID, name: mailbox)?.role
+            guard role == FolderRole.trash.rawValue || role == FolderRole.junk.rawValue else { throw ActionError.onlyFromTrash }
+            change = PendingChange(accountID: accountID, mailbox: mailbox, kind: .expunge, uids: uids)
         }
         let queued = try store.enqueue(change)
         return UndoTicket(changeID: queued.id!, kind: queued.kind, accountID: accountID, mailbox: mailbox, uids: uids)
@@ -78,7 +86,7 @@ extension AccountSyncer {
             guard let target else { throw ActionError.noTrashFolder }
             guard target != mailbox else { throw ActionError.alreadyInFolder(target) }
             return target
-        case .markRead, .flag:
+        case .markRead, .flag, .deletePermanently:
             preconditionFailure("not a move")
         }
     }
@@ -117,13 +125,15 @@ extension AccountSyncer {
                     case .flag: try await session.setFlag(.flagged, to: true, uids: uids)
                     case .unflag: try await session.setFlag(.flagged, to: false, uids: uids)
                     case .move: try await session.move(uids: uids, to: change.target ?? "")
+                    case .expunge: try await session.deletePermanently(uids: uids)
                     }
                     try store.completeChange(change)
                     result.sent += 1
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    let giveUp = change.kind.isMove || change.attempts + 1 >= Self.maxFlagAttempts
+                    // Moves and deletes may be half done after an error: never retried blindly.
+                    let giveUp = change.kind.hidesMessages || change.attempts + 1 >= Self.maxFlagAttempts
                     try store.failChange(change, error: String(describing: error), giveUp: giveUp)
                     if giveUp {
                         result.rolledBack.append("\(Self.describe(change)) failed: \(error)")
@@ -149,6 +159,7 @@ extension AccountSyncer {
         case .flag: return "Flagging \(what)"
         case .unflag: return "Unflagging \(what)"
         case .move: return "Moving \(what) to \(change.target ?? "?")"
+        case .expunge: return "Deleting \(what) permanently"
         }
     }
 }
