@@ -31,10 +31,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(5))
             model.selectedFolder = .allInboxes
             try? await Task.sleep(for: .seconds(1))
-            if let first = model.messages.first(where: { $0.snippet.isEmpty == false })?.id ?? model.messages.first?.id {
-                model.selection = [first]
+            // Prefer a conversation (SPIDER_DEV_SNAPSHOT_SUBJECT picks one), else the first row with text.
+            let wanted = ProcessInfo.processInfo.environment["SPIDER_DEV_SNAPSHOT_SUBJECT"]
+            let pick = model.messages.first { m in wanted.map { m.subject.contains($0) } ?? false }
+                ?? model.messages.first { $0.snippet.isEmpty == false } ?? model.messages.first
+            if let id = pick?.id { model.selection = [id] }
+            try? await Task.sleep(for: .seconds(3))
+            // Bubbles live in a lazy scroll view: render them directly as well.
+            let bubbles = VStack(spacing: 14) {
+                ForEach(model.conversation, id: \.id) { m in
+                    Bubble(message: m, stored: m.id.flatMap { model.conversationBodies[$0] }, mine: model.isMine(m), showSender: false)
+                }
             }
-            try? await Task.sleep(for: .seconds(2))
+            .padding(16).frame(width: 760).card().padding(10).background(Theme.windowGradient).environment(model)
+            for scheme in [ColorScheme.light, .dark] {
+                let renderer = ImageRenderer(content: bubbles.environment(\.colorScheme, scheme))
+                renderer.scale = 2
+                if let image = renderer.cgImage {
+                    Self.emit(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), name: scheme == .dark ? "conversation-dark" : "conversation")
+                }
+            }
             for scheme in [ColorScheme.light, .dark] {
                 let renderer = ImageRenderer(content: RootView().environment(model).frame(width: 1320, height: 820)
                     .environment(\.colorScheme, scheme))
@@ -57,8 +73,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 .padding(10).frame(width: 280).card(Theme.sidebarCard)
                 VStack(spacing: 2) {
-                    ForEach(Array(model.messages.prefix(7).enumerated()), id: \.offset) { i, m in
-                        MessageRow(message: m, selected: i == 0, ringColor: Theme.accountColor(model.accountIndex(m.accountID)),
+                    // Conversations with several messages first, so the count badge is visible.
+                    let rows = model.messages.sorted { (model.conversationInfo[$0.id ?? 0]?.count ?? 1) > (model.conversationInfo[$1.id ?? 0]?.count ?? 1) }
+                    ForEach(Array(rows.prefix(7).enumerated()), id: \.offset) { i, m in
+                        MessageRow(message: m, conversation: m.id.flatMap { model.conversationInfo[$0] },
+                                   selected: i == 0, ringColor: Theme.accountColor(model.accountIndex(m.accountID)),
                                    tag: (model.accountLabel(m.accountID), Theme.accountColor(model.accountIndex(m.accountID))))
                     }
                 }

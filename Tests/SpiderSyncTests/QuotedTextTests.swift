@@ -40,6 +40,11 @@ import Testing
         #expect(QuotedText.split(text).quoted == nil)
     }
 
+    @Test func previewLeavesOutQuotedHistory() {
+        let preview = AccountSyncer.snippet(text: "Locked for Thursday.\n\nOn Mon, Alice <a@x> wrote:\n> Approved", html: nil)
+        #expect(preview == "Locked for Thursday.")
+    }
+
     @Test func topQuoteOnlyShowsEverything() {
         let text = "On Mon, Elin wrote:\n> just the quote"
         #expect(QuotedText.split(text).body == text)

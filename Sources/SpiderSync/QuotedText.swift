@@ -8,6 +8,11 @@ public enum QuotedText {
         public var body: String
         /// The quoted history (attribution line included), or nil if there was none.
         public var quoted: String?
+
+        public init(body: String, quoted: String?) {
+            self.body = body
+            self.quoted = quoted
+        }
     }
 
     // Attribution lines that introduce a quote. Matched case-insensitively on one line, or two

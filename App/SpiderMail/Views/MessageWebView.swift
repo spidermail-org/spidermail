@@ -12,6 +12,8 @@ struct MessageWebView: NSViewRepresentable {
     let allowRemote: Bool
     /// Images embedded in the message, served for `cid:` URLs without touching the network.
     let inlineImages: [String: InlineImage]
+    /// Called with the rendered content height, for embedding a message in a conversation.
+    var onContentHeight: ((CGFloat) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -28,6 +30,7 @@ struct MessageWebView: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.cidHandler.images = inlineImages
+        context.coordinator.onContentHeight = onContentHeight
         let document = Self.wrap(html)
         let state = Coordinator.Loaded(document: document, allowRemote: allowRemote)
         guard context.coordinator.loaded != state else { return }
@@ -66,6 +69,16 @@ struct MessageWebView: NSViewRepresentable {
         struct Loaded: Equatable { var document: String; var allowRemote: Bool }
         var loaded: Loaded?
         let cidHandler = CidSchemeHandler()
+        var onContentHeight: ((CGFloat) -> Void)?
+
+        /// Measures the page with an app-side script in an isolated world; the email's own
+        /// JavaScript stays disabled.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let report = onContentHeight else { return }
+            webView.evaluateJavaScript("document.documentElement.scrollHeight", in: nil, in: .defaultClient) { result in
+                if case .success(let value) = result, let height = value as? Double { report(CGFloat(height)) }
+            }
+        }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {

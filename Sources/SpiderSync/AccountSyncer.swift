@@ -216,8 +216,9 @@ public actor AccountSyncer {
         )
     }
 
+    /// List preview: the new part of a reply (quoted history left out), collapsed to one line.
     static func snippet(text: String?, html: String?) -> String {
-        let source = text ?? html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        let source = text.map { QuotedText.split($0).body } ?? html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
         let collapsed = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return String(collapsed.prefix(200))
     }

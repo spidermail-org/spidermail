@@ -25,6 +25,7 @@ struct MessageListView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(model.messages, id: \.id) { message in
                             MessageRow(message: message,
+                                       conversation: message.id.flatMap { model.conversationInfo[$0] },
                                        selected: message.id.map(model.selection.contains) ?? false,
                                        ringColor: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(message.accountID)) : nil,
                                        tag: tag(for: message))
@@ -227,33 +228,41 @@ struct MessageListView: View {
 
 struct MessageRow: View {
     let message: StoredMessage
+    /// Set when the row stands for a whole conversation.
+    var conversation: Conversation? = nil
     let selected: Bool
     var ringColor: Color?
     var tag: (text: String, color: Color)?
     @State private var hovering = false
 
     var sender: String { message.fromName.isEmpty ? message.fromAddress : message.fromName }
+    var unread: Bool { conversation?.hasUnread ?? !message.seen }
+    var flagged: Bool { conversation?.isFlagged ?? message.flagged }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topLeading) {
                 Avatar(name: message.fromName, address: message.fromAddress, size: 40, ring: ringColor)
-                if !message.seen {
+                if unread {
                     Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: -12, y: 16)
                         .accessibilityLabel("Unread")
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(sender).font(.system(size: 14, weight: message.seen ? .medium : .semibold)).lineLimit(1)
+                    Text(sender).font(.system(size: 14, weight: unread ? .semibold : .medium)).lineLimit(1)
+                    if let count = conversation?.count, count > 1 {
+                        Text("\(count)").font(.system(size: 12)).foregroundStyle(.secondary)
+                            .accessibilityLabel("\(count) messages")
+                    }
                     Spacer(minLength: 6)
                     Text(MailDate.short(message.date)).font(.system(size: 12))
-                        .foregroundStyle(message.seen ? Color.secondary : Theme.accent)
+                        .foregroundStyle(unread ? Theme.accent : Color.secondary)
                 }
                 HStack(spacing: 5) {
-                    if message.flagged { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(Theme.flag) }
+                    if flagged { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(Theme.flag) }
                     Text(message.subject.isEmpty ? "(no subject)" : message.subject)
-                        .font(.system(size: 13, weight: message.seen ? .regular : .medium)).lineLimit(1)
+                        .font(.system(size: 13, weight: unread ? .medium : .regular)).lineLimit(1)
                 }
                 HStack(spacing: 6) {
                     Text(message.snippet.isEmpty ? " " : message.snippet)

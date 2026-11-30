@@ -44,6 +44,13 @@ final class AppModel {
     private(set) var unread: [FolderRef: Int] = [:]
     private(set) var messages: [StoredMessage] = []
     private(set) var body: StoredBody?
+    /// Conversation totals for list rows, keyed by the row (its newest message's id). Empty for
+    /// lists that are not grouped (search, Flagged).
+    private(set) var conversationInfo: [Int64: Conversation] = [:]
+    /// The open conversation, oldest first, across folders (your replies in Sent included),
+    /// and the bodies downloaded so far.
+    private(set) var conversation: [StoredMessage] = []
+    private(set) var conversationBodies: [Int64: StoredBody] = [:]
     private(set) var inlineImages: [String: InlineImage] = [:]
     private(set) var status = ""
     private(set) var lastError: String?
@@ -383,14 +390,21 @@ final class AppModel {
 
     private func reloadMessages() {
         guard let store else { messages = []; return }
+        conversationInfo = [:]
         if isSearching {
             messages = (try? store.search(searchText, limit: 300)) ?? []
             return
         }
+        /// Folder views list conversations: one row each, newest message first.
+        func showConversations(_ folders: [(accountID: String, mailbox: String)]) {
+            let rows = (try? store.conversations(inFolders: folders)) ?? []
+            messages = rows.map(\.latest)
+            conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
+        }
         switch selectedFolder {
         case .allInboxes:
             let inboxes = runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
-            messages = (try? store.messages(inFolders: inboxes, limit: 500)) ?? []
+            showConversations(inboxes)
             for (account, inbox) in inboxes {
                 unread[.folder(account: account, name: inbox)] = (try? store.unreadCount(accountID: account, mailbox: inbox)) ?? 0
             }
@@ -398,7 +412,7 @@ final class AppModel {
         case .flagged:
             messages = (try? store.flaggedMessages()) ?? []
         case .folder(let account, let name):
-            messages = (try? store.messages(accountID: account, mailbox: name, limit: 500)) ?? []
+            showConversations([(account, name)])
             unread[.folder(account: account, name: name)] = (try? store.unreadCount(accountID: account, mailbox: name)) ?? 0
             updateAllInboxesUnread()
         case nil:
@@ -461,22 +475,57 @@ final class AppModel {
     private func messageChanged() {
         body = nil
         inlineImages = [:]
+        conversation = []
+        conversationBodies = [:]
         bodyTask?.cancel()
         // The message's own account and folder: unified and search lists mix both.
         guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
-        if !message.seen { markReadOnOpen(message) }
+        let unread = rowMembers(message).filter { !$0.seen }
+        if !unread.isEmpty { markReadOnOpen(unread) }
+        let thread = message.threadID.flatMap { try? store?.threadMessages(accountID: message.accountID, threadID: $0) } ?? []
+        conversation = thread.isEmpty ? [message] : thread
+        let members = conversation
         bodyTask = Task { [weak self] in
             do {
-                let body = try await syncer.body(mailbox: message.mailbox, uid: message.uid)
+                // The selected message first (it drives the chips and Load Images), then the rest,
+                // newest first, so the bottom of the conversation fills in first.
+                let first = try await syncer.body(mailbox: message.mailbox, uid: message.uid)
                 guard let self, self.selectedMessageID == message.id else { return }
-                self.body = body
-                self.inlineImages = InlineImages.extract(fromRaw: body.raw)
-                self.reloadMessages()  // snippet is filled in once the body is downloaded
+                self.body = first
+                self.inlineImages = InlineImages.extract(fromRaw: first.raw)
+                if let id = message.id { self.conversationBodies[id] = first }
+                for other in members.reversed() where other.id != message.id {
+                    try Task.checkCancellation()
+                    guard let otherSyncer = self.syncer(other.accountID), let id = other.id else { continue }
+                    let b = try await otherSyncer.body(mailbox: other.mailbox, uid: other.uid)
+                    guard self.selectedMessageID == message.id else { return }
+                    self.conversationBodies[id] = b
+                }
+                self.reloadMessages()  // snippets are filled in once bodies are downloaded
+            } catch is CancellationError {
             } catch {
                 self?.report(error)
             }
         }
     }
+
+    /// Whether a message was sent by one of your accounts (it goes on the right).
+    func isMine(_ message: StoredMessage) -> Bool {
+        accounts.contains { $0.email.caseInsensitiveCompare(message.fromAddress) == .orderedSame }
+    }
+
+    /// The messages an action on a list row applies to: in grouped lists, every message of that
+    /// conversation in the row's folder; otherwise the row itself.
+    private func rowMembers(_ row: StoredMessage) -> [StoredMessage] {
+        guard let id = row.id, conversationInfo[id] != nil, let thread = row.threadID,
+              let members = try? store?.threadMessages(accountID: row.accountID, threadID: thread, mailbox: row.mailbox),
+              !members.isEmpty
+        else { return [row] }
+        return members
+    }
+
+    /// Every message the current selection stands for.
+    var actionTargets: [StoredMessage] { selectedMessages.flatMap(rowMembers) }
 
     /// "Load Images": re-render from the stored source with remote content allowed. Trackers stay removed.
     func loadRemoteContent() {
@@ -568,16 +617,17 @@ final class AppModel {
     }
     func deletePermanentlyConfirmed() { perform(.deletePermanently) }
     /// Mixed selections go to "read" / "flagged" first, as in Apple Mail.
-    func toggleRead() { let m = selectedMessages; if !m.isEmpty { perform(.markRead(m.contains { !$0.seen })) } }
-    func toggleFlag() { let m = selectedMessages; if !m.isEmpty { perform(.flag(m.contains { !$0.flagged })) } }
+    func toggleRead() { let m = actionTargets; if !m.isEmpty { perform(.markRead(m.contains { !$0.seen })) } }
+    func toggleFlag() { let m = actionTargets; if !m.isEmpty { perform(.flag(m.contains { !$0.flagged })) } }
 
     private struct FolderKey: Hashable { let account: String; let mailbox: String }
 
     func perform(_ action: MailAction) {
-        let targets = selectedMessages
+        let rows = selectedMessages
+        let targets = actionTargets
         guard !targets.isEmpty else { return }
         let hides = action == .archive || action == .trash || action == .deletePermanently
-        let next = hides ? neighbour(after: targets) : nil
+        let next = hides ? neighbour(after: rows) : nil
         // One queued change per account and folder, each through that account's outbox.
         let groups = Dictionary(grouping: targets) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
         Task {
@@ -596,9 +646,9 @@ final class AppModel {
             if hides { selectedMessageID = next }
             reloadMessages()
             if action == .deletePermanently {
-                status = Self.label(for: action, count: targets.count)  // nothing to undo
+                status = Self.label(for: action, count: rows.count)  // nothing to undo
             } else {
-                undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .changes(tickets))
+                undoOffer = UndoOffer(label: Self.label(for: action, count: rows.count), target: .changes(tickets))
             }
             // Moves wait out the undo window before they are sent; everything else goes now.
             for account in Set(tickets.map(\.accountID)) {
@@ -645,16 +695,21 @@ final class AppModel {
         if undoOffer?.id == id { undoOffer = nil }
     }
 
-    private func markReadOnOpen(_ message: StoredMessage) {
-        guard let syncer = syncer(message.accountID) else { return }
+    /// Marks the given messages read (opening a conversation reads all of its unread messages
+    /// in that folder), one queued change per account and folder.
+    private func markReadOnOpen(_ messages: [StoredMessage]) {
+        let groups = Dictionary(grouping: messages) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
         Task {
-            do {
-                try await syncer.perform(.markRead(true), mailbox: message.mailbox, uids: [message.uid])
-                reloadMessages()
-                scheduleFlush(message.accountID, after: 0)
-            } catch {
-                report(error)
+            for (key, group) in groups {
+                guard let syncer = syncer(key.account) else { continue }
+                do {
+                    try await syncer.perform(.markRead(true), mailbox: key.mailbox, uids: group.map(\.uid))
+                    scheduleFlush(key.account, after: 0)
+                } catch {
+                    report(error)
+                }
             }
+            reloadMessages()
         }
     }
 
