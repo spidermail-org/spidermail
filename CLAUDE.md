@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 spider-mail: a native macOS email client in Swift. Personal project. The wedge is privacy you can verify: open source, zero connections to anything but the user's mail provider, encrypted local store, in-app network ledger. Never add read receipts, telemetry, an account system, or cloud AI on by default. Plan: `docs/mvp-plan.md`; phase findings: `docs/m0-findings.md`; competitor research: `research/`.
 
-M2 (writes) is functionally complete: outbox (read/flag/archive/trash/permanent delete, undo), sending (compose, reply/all, forward, attachments, Undo Send), drafts mirrored to the server, multi-select. Next per docs/mvp-plan.md: M3 privacy wedge (network ledger, unsubscribe) and M4 (Microsoft OAuth, keyboard set).
+M2 (writes) is functionally complete: outbox (read/flag/archive/trash/permanent delete, undo), sending (compose, reply/all, forward, attachments, Undo Send), drafts mirrored to the server, multi-select. M3 in progress: network ledger and one-click unsubscribe done; remaining M3: update channel without phoning home. Then M4 (Microsoft OAuth, keyboard set).
 
 ## Commands
 ```sh
@@ -17,6 +17,7 @@ swift test --filter "MailStoreTests/wrongKeyCannotOpen"   # one test
 docker compose -f dev/docker-compose.yml up -d   # local GreenMail: IMAP 3143, SMTP 3025, user alice@spider.test / alice
 dev/seed-mail.sh                                  # send test messages into it (in-memory, lost on restart)
 SPIDER_GREENMAIL=1 swift test --filter GreenMailTests   # integration suites; skipped without the env var
+dev/verify-ledger.sh   # with the SPIDER_IMAP_* env below: fails if the OS saw a socket the ledger did not record
 python3 dev/make-mime-fixtures.py                       # regenerate Tests/Fixtures/mime after editing cases
 
 # Sync CLI: one folder into a throwaway encrypted store (deleted at exit), with a report.
@@ -55,6 +56,8 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - Permanent delete = outbox kind `expunge` (\\Deleted + UID EXPUNGE). Allowed only from Trash/Junk, UI confirms first, no undo, never retried. Requires UIDPLUS: plain EXPUNGE would also remove messages other clients marked \\Deleted.
 - Server drafts: `mirrorDraft` APPENDs the current version to the Drafts folder and queues an `expunge` of the previous copy (`draft.serverFolder/serverUID`, migration `v5-server-drafts`). Send and discard queue removal of the server copy. Skipped without a Drafts folder or UIDPLUS. `MailStore.saveDraft` updates only payload/updatedAt for existing drafts: rewriting the row would drop the server-copy UID and leave stale copies. The app mirrors when a compose window closes with the draft kept. Opening server-side drafts made on other devices is not implemented yet.
 - App selection is `AppModel.selection: Set<Int64>`; `selectedMessageID` is a computed single-selection view. Actions apply to all selected messages.
+- **Network ledger** (`NetworkLedger`, `MailStore+Ledger.swift`, migration `v6-ledger-unsubscribe`, 30-day retention): recorded at every point our code causes a connection: IMAP sign-in, IDLE, SMTP, one-click unsubscribe, hosts before "Load Images", links handed to the browser (`App/.../BrowserHandoff.swift`). `NetworkBoundaryTests` fails the build if any file outside its allowlist uses URLSession, IMAPServer(, SMTPServer(, WKWebView(, NSWorkspace.shared.open, NWConnection, sockets, etc., or imports an analytics/crash SDK. **New networking code must record to the ledger and be added to that allowlist deliberately.** `dev/verify-ledger.sh` checks the ledger against `lsof` for the CLI. Known limit: SwiftMail's internal IDLE reconnects reuse the same host:port and are covered by the one IDLE entry, not logged individually.
+- Unsubscribe: `UnsubscribeMethod.best` picks RFC 8058 one-click (needs List-Unsubscribe-Post + https), else mailto (sent through our outbox), else a web page via `BrowserHandoff` after a warning. `OneClickUnsubscriber` uses an ephemeral, cookie-free session and only follows same-host redirects.
 - Archive destination: `\Archive` role, else `\All` (Gmail "All Mail" = archive). Trash: `\Trash`. Roles come from SPECIAL-USE, else `FolderRole.guess(fromName:)`.
 - Still to build: CONDSTORE/QRESYNC fast path; editing server drafts from other devices; all networking through one module so the network ledger cannot be bypassed (M3).
 

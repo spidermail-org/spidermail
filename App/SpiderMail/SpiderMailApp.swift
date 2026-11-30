@@ -19,6 +19,11 @@ struct SpiderMailApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}  // ⌘N is New Message (toolbar), not a second main window
+            NetworkActivityCommand()
+        }
+
+        Window("Network Activity", id: "network") {
+            NetworkActivityView().environment(model)
         }
 
         WindowGroup("New Message", id: "compose", for: Int64.self) { $draftID in
@@ -27,5 +32,15 @@ struct SpiderMailApp: App {
             }
         }
         .defaultSize(width: 640, height: 560)
+    }
+}
+
+struct NetworkActivityCommand: Commands {
+    @Environment(\.openWindow) private var openWindow
+    var body: some Commands {
+        CommandGroup(after: .windowArrangement) {
+            Button("Network Activity") { openWindow(id: "network") }
+                .keyboardShortcut("n", modifiers: [.option, .command])
+        }
     }
 }

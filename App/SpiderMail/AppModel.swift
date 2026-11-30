@@ -39,6 +39,7 @@ final class AppModel {
     var selectedMessages: [StoredMessage] { messages.filter { $0.id.map(selection.contains) ?? false } }
 
     private var store: MailStore?
+    private(set) var ledger: NetworkLedger?
     private var session: SwiftMailIMAPSession?
     private var syncer: AccountSyncer?
     private var pushTask: Task<Void, Never>?
@@ -87,10 +88,17 @@ final class AppModel {
         account = config
         let store = try openStore()
         self.store = store
+        let ledger = NetworkLedger(store: store)
+        self.ledger = ledger
+        BrowserHandoff.ledger = ledger
+        BrowserHandoff.accountID = config.id
         status = "Connecting..."
-        let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
+        let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password,
+                                                             ledger: ledger, accountID: config.id)
         self.session = session
-        let smtp = config.smtp.map { SwiftMailSMTPTransport(endpoint: $0, username: config.username, password: password) }
+        let smtp = config.smtp.map {
+            SwiftMailSMTPTransport(endpoint: $0, username: config.username, password: password, ledger: ledger, accountID: config.id)
+        }
         let syncer = AccountSyncer(accountID: config.id, store: store, session: session,
                                    smtp: smtp, saveSentCopy: !config.serverSavesSentCopy)
         self.syncer = syncer
@@ -213,8 +221,56 @@ final class AppModel {
               let rendered = try? AccountSyncer.render(raw: current.raw, messageRowID: current.messageRowID,
                                                        pipeline: MailHTMLPipeline(), allowRemoteContent: true)
         else { return }
+        // The web view, not our code, makes these requests; record where they will go first.
+        for host in NetworkLedger.remoteHosts(inHTML: current.html ?? "") {
+            ledger?.record(.remoteContent, host: host, port: nil, encrypted: false, accountID: account?.id,
+                           detail: "Images in \"\(selectedMessage?.subject ?? "a message")\"")
+        }
         body = rendered
     }
+
+    // MARK: Unsubscribe
+
+    var unsubscribeMethod: UnsubscribeMethod? {
+        guard let m = selectedMessage else { return nil }
+        return UnsubscribeMethod.best(listUnsubscribe: m.listUnsubscribe, oneClickPost: m.listUnsubscribePost)
+    }
+
+    /// Leaves the selected message's mailing list by the quietest method it offers.
+    func unsubscribe() {
+        guard let method = unsubscribeMethod, let message = selectedMessage, let account else { return }
+        let list = message.fromName.isEmpty ? message.fromAddress : message.fromName
+        switch method {
+        case .oneClick(let url):
+            Task {
+                do {
+                    try await OneClickUnsubscriber(ledger: ledger).unsubscribe(url, accountID: account.id)
+                    status = "Unsubscribed from \(list)"
+                } catch {
+                    report(error)
+                }
+            }
+        case .email(let to, let subject, let body):
+            guard let syncer else { return }
+            Task {
+                do {
+                    let request = OutgoingMessage(from: account.address, to: [MailAddress(address: to)], subject: subject, text: body)
+                    _ = try await syncer.queueSend(request, fromDraft: nil, delay: 0)
+                    scheduleSendFlush(after: 0)
+                    status = "Unsubscribe email sent to \(list)"
+                } catch {
+                    report(error)
+                }
+            }
+        case .webPage(let url):
+            BrowserHandoff.open(url, reason: "Unsubscribe page for \(list)")
+        }
+    }
+
+    // MARK: Network ledger
+
+    func networkDestinations() -> [NetworkDestination] { (try? store?.networkDestinations()) ?? [] }
+    func networkEvents() -> [NetworkEvent] { (try? store?.networkEvents()) ?? [] }
 
     // MARK: Actions
 

@@ -121,12 +121,14 @@ public actor AccountSyncer {
     }
 
     func stored(_ h: RemoteHeader, mailbox: String) -> StoredMessage {
-        StoredMessage(
+        var m = StoredMessage(
             accountID: accountID, mailbox: mailbox, uid: Int64(h.uid), messageID: h.messageID,
             subject: h.subject, fromName: h.fromName, fromAddress: h.fromAddress, date: h.date, snippet: "",
             seen: h.seen, flagged: h.flagged, answered: h.answered, size: h.size.map(Int64.init),
             inReplyTo: h.inReplyTo, listUnsubscribe: h.listUnsubscribe
         )
+        m.listUnsubscribePost = h.listUnsubscribePost
+        return m
     }
 
     // MARK: Push

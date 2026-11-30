@@ -72,7 +72,7 @@ struct MessageWebView: NSViewRepresentable {
             // The initial loadHTMLString is allowed; anything else (link clicks, redirects) is not.
             if action.navigationType == .linkActivated, let url = action.request.url,
                ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
-                NSWorkspace.shared.open(url)
+                MainActor.assumeIsolated { BrowserHandoff.open(url, reason: "Link clicked in a message") }
                 decisionHandler(.cancel)
                 return
             }

@@ -49,13 +49,15 @@ try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: tr
 defer { try? FileManager.default.removeItem(at: dir) }
 let dbPath = dir.appendingPathComponent("mail.sqlite").path
 let store = try MailStore(path: dbPath, key: .randomStoreKey())
+let ledger = NetworkLedger(store: store)
 
 let clock = ContinuousClock()
 var t = clock.now
 @MainActor func lap() -> Duration { let now = clock.now; defer { t = now }; return now - t }
 
 print("Connecting to \(endpoint.host):\(endpoint.port) (\(endpoint.security.rawValue))...")
-let session = try await SwiftMailIMAPSession.connect(endpoint: endpoint, username: user, password: required("SPIDER_IMAP_PASS"))
+let session = try await SwiftMailIMAPSession.connect(endpoint: endpoint, username: user, password: required("SPIDER_IMAP_PASS"),
+                                                     ledger: ledger, accountID: user)
 print("  connected and logged in in \(lap())")
 
 let syncer = AccountSyncer(accountID: user, store: store, session: session, initialWindow: window)
@@ -94,6 +96,12 @@ await session.disconnect()
 
 let header = try FileHandle(forReadingFrom: URL(fileURLWithPath: dbPath)).read(upToCount: 16) ?? Data()
 print("Store: \(try store.count()) messages, file \(header.starts(with: Data("SQLite format 3".utf8)) ? "PLAINTEXT (encryption failed!)" : "encrypted"), deleted at exit")
+
+// Machine-readable ledger lines for dev/verify-ledger.sh, which compares them with the
+// sockets the OS saw this process open.
+for event in try store.networkEvents().reversed() {
+    print("LEDGER \(event.host):\(event.port.map(String.init) ?? "-") \(event.kind)")
+}
 
 if !query.isEmpty {
     let hits = try store.search(query)

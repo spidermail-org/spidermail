@@ -5,15 +5,26 @@ import SwiftMail
 /// imports SwiftMail's IMAP types.
 public final class SwiftMailIMAPSession: IMAPSession {
     let server: IMAPServer
+    let endpoint: ServerEndpoint
+    let ledger: NetworkLedger?
+    let accountID: String?
 
-    private init(server: IMAPServer) { self.server = server }
+    private init(server: IMAPServer, endpoint: ServerEndpoint, ledger: NetworkLedger?, accountID: String?) {
+        self.server = server
+        self.endpoint = endpoint
+        self.ledger = ledger
+        self.accountID = accountID
+    }
 
-    /// Connects and logs in with a password (or app password).
-    public static func connect(endpoint: ServerEndpoint, username: String, password: String) async throws -> SwiftMailIMAPSession {
+    /// Connects and logs in with a password (or app password). The connection is recorded in
+    /// the ledger before it is opened.
+    public static func connect(endpoint: ServerEndpoint, username: String, password: String,
+                               ledger: NetworkLedger? = nil, accountID: String? = nil) async throws -> SwiftMailIMAPSession {
+        ledger?.record(.imap, endpoint: endpoint, accountID: accountID, detail: "Sign in and sync")
         let server = IMAPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
         try await server.connect()
         try await server.login(username: username, password: password)
-        return SwiftMailIMAPSession(server: server)
+        return SwiftMailIMAPSession(server: server, endpoint: endpoint, ledger: ledger, accountID: accountID)
     }
 
     public func listFolders() async throws -> [RemoteFolder] {
@@ -49,7 +60,7 @@ public final class SwiftMailIMAPSession: IMAPSession {
         )
     }
 
-    static let headerFields = ["List-Unsubscribe", "In-Reply-To"]
+    static let headerFields = ["List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To"]
 
     public func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
         guard messageCount > 0, count > 0 else { return [] }
@@ -124,6 +135,7 @@ public final class SwiftMailIMAPSession: IMAPSession {
 
     public func watch(folder: String) async throws -> FolderWatch {
         // SwiftMail runs IDLE on its own connection, renews it and reconnects with backoff.
+        ledger?.record(.imapPush, endpoint: endpoint, accountID: accountID, detail: "Push for \(folder) (IDLE, reconnects as needed)")
         let idle = try await server.idle(on: folder)
         let (signals, continuation) = FolderWatch.makeSignalStream()
         let pump = Task {
@@ -171,7 +183,8 @@ public final class SwiftMailIMAPSession: IMAPSession {
             flagged: info.flags.contains(.flagged),
             answered: info.flags.contains(.answered),
             size: info.size,
-            listUnsubscribe: field("List-Unsubscribe")
+            listUnsubscribe: field("List-Unsubscribe"),
+            listUnsubscribePost: field("List-Unsubscribe-Post")?.lowercased().contains("one-click") == true
         )
     }
 }

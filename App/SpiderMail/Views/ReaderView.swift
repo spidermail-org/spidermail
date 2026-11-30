@@ -1,8 +1,10 @@
 import SpiderStore
+import SpiderSync
 import SwiftUI
 
 struct ReaderView: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmUnsubscribe = false
 
     var body: some View {
         if let message = model.selectedMessage {
@@ -38,7 +40,7 @@ struct ReaderView: View {
 
     @ViewBuilder
     func privacyBar(_ body: StoredBody) -> some View {
-        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || !body.attachmentNames.isEmpty {
+        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || !body.attachmentNames.isEmpty || model.unsubscribeMethod != nil {
             HStack(spacing: 12) {
                 if body.trackersRemoved > 0 {
                     Label("\(body.trackersRemoved) tracker\(body.trackersRemoved == 1 ? "" : "s") removed", systemImage: "eye.slash")
@@ -52,6 +54,14 @@ struct ReaderView: View {
                     Label(body.attachmentNames.replacingOccurrences(of: "\n", with: ", "), systemImage: "paperclip").lineLimit(1)
                 }
                 Spacer()
+                if let method = model.unsubscribeMethod {
+                    Button("Unsubscribe") { confirmUnsubscribe = true }
+                        .confirmationDialog("Unsubscribe from this list?", isPresented: $confirmUnsubscribe) {
+                            Button(method.isWebPage ? "Open Unsubscribe Page" : "Unsubscribe") { model.unsubscribe() }
+                        } message: {
+                            Text(method.explanation)
+                        }
+                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
@@ -74,4 +84,8 @@ struct ReaderView: View {
             }
         }
     }
+}
+
+extension UnsubscribeMethod {
+    var isWebPage: Bool { if case .webPage = self { true } else { false } }
 }

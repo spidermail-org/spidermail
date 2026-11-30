@@ -7,14 +7,20 @@ public struct SwiftMailSMTPTransport: SMTPTransport {
     public let endpoint: ServerEndpoint
     public let username: String
     let password: String
+    let ledger: NetworkLedger?
+    let accountID: String?
 
-    public init(endpoint: ServerEndpoint, username: String, password: String) {
+    public init(endpoint: ServerEndpoint, username: String, password: String, ledger: NetworkLedger? = nil, accountID: String? = nil) {
         self.endpoint = endpoint
         self.username = username
         self.password = password
+        self.ledger = ledger
+        self.accountID = accountID
     }
 
     public func send(_ message: OutgoingMessage) async throws {
+        ledger?.record(.smtp, endpoint: endpoint, accountID: accountID,
+                       detail: "Send to \(message.allRecipients.count) recipient\(message.allRecipients.count == 1 ? "" : "s")")
         let server = SMTPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
         do {
             try await server.connect()
