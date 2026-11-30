@@ -8,7 +8,11 @@ import Testing
 /// Skipped unless SPIDER_GREENMAIL=1.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SPIDER_GREENMAIL"] == "1"), .timeLimit(.minutes(1)))
 struct XOAuth2GreenMailTests {
-    let base = AccountSyncerGreenMailTests()
+    let base: AccountSyncerGreenMailTests
+
+    init() async throws {
+        base = try await AccountSyncerGreenMailTests()
+    }
 
     func provider(token: String) -> AccessTokenProvider {
         AccessTokenProvider(
@@ -18,7 +22,7 @@ struct XOAuth2GreenMailTests {
     }
 
     @Test func syncAndSendWithBearerTokens() async throws {
-        let tokens = provider(token: "alice")
+        let tokens = provider(token: base.user)
         let store = try base.tempStore()
         let session = try await SwiftMailIMAPSession.connect(endpoint: base.endpoint, username: base.user, credential: .oauth(tokens))
         let smtp = SwiftMailSMTPTransport(endpoint: .init(host: "127.0.0.1", port: 3025, security: .plainText),

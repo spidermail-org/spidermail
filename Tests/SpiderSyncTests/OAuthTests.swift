@@ -6,14 +6,14 @@ import Testing
     let provider = OAuthProvider.microsoft(clientID: "test-client-id")
 
     init() {
-        StubProtocol.requests = []
-        StubProtocol.status = 200
-        StubProtocol.responseBody = Data()
+        OAuthStubProtocol.requests = []
+        OAuthStubProtocol.status = 200
+        OAuthStubProtocol.responseBody = Data()
     }
 
     func client() -> OAuthClient {
         let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [StubProtocol.self]
+        config.protocolClasses = [OAuthStubProtocol.self]
         return OAuthClient(provider: provider, ledger: nil, configuration: config)
     }
 
@@ -73,26 +73,26 @@ import Testing
     }
 
     @Test func exchangeSendsVerifierWithoutSecret() async throws {
-        StubProtocol.responseBody = Data(#"{"access_token":"at1","refresh_token":"rt1","expires_in":3600}"#.utf8)
+        OAuthStubProtocol.responseBody = Data(#"{"access_token":"at1","refresh_token":"rt1","expires_in":3600}"#.utf8)
         let now = Date()
         let tokens = try await client().exchange(code: "c", verifier: "v", redirectURI: "http://localhost:1/", now: now)
         #expect(tokens == OAuthTokens(accessToken: "at1", refreshToken: "rt1", expiresAt: now.addingTimeInterval(3600)))
-        let body = String(decoding: StubProtocol.requests.first?.httpBody ?? Data(), as: UTF8.self)
+        let body = String(decoding: OAuthStubProtocol.requests.first?.httpBody ?? Data(), as: UTF8.self)
         #expect(body.contains("code_verifier=v"))
         #expect(body.contains("grant_type=authorization_code"))
         #expect(!body.contains("client_secret"))
     }
 
     @Test func errorResponseIsExplained() async throws {
-        StubProtocol.status = 400
-        StubProtocol.responseBody = Data(#"{"error":"invalid_grant","error_description":"AADSTS70008: expired"}"#.utf8)
+        OAuthStubProtocol.status = 400
+        OAuthStubProtocol.responseBody = Data(#"{"error":"invalid_grant","error_description":"AADSTS70008: expired"}"#.utf8)
         await #expect(throws: OAuthError("Microsoft sign-in failed: AADSTS70008: expired")) {
             _ = try await client().refresh("old")
         }
     }
 
     @Test func providerRefreshesOnceNearExpiryAndStoresRotatedToken() async throws {
-        StubProtocol.responseBody = Data(#"{"access_token":"at2","refresh_token":"rt2","expires_in":3600}"#.utf8)
+        OAuthStubProtocol.responseBody = Data(#"{"access_token":"at2","refresh_token":"rt2","expires_in":3600}"#.utf8)
         let saved = SavedTokens()
         let now = Date()
         let provider = AccessTokenProvider(
@@ -100,18 +100,18 @@ import Testing
             client: client(), onRefresh: { saved.set($0) })
 
         #expect(try await provider.accessToken(now: now) == "at1")              // still valid: no request
-        #expect(StubProtocol.requests.isEmpty)
+        #expect(OAuthStubProtocol.requests.isEmpty)
 
         let soon = now.addingTimeInterval(3600 - 60)                              // inside the 5-minute margin
         async let a = provider.accessToken(now: soon)
         async let b = provider.accessToken(now: soon)
         #expect(try await [a, b] == ["at2", "at2"])
-        #expect(StubProtocol.requests.count == 1)                                 // one refresh for both callers
+        #expect(OAuthStubProtocol.requests.count == 1)                                 // one refresh for both callers
         #expect(saved.get()?.refreshToken == "rt2")
     }
 
     @Test func refreshKeepsOldRefreshTokenWhenNotRotated() async throws {
-        StubProtocol.responseBody = Data(#"{"access_token":"at2","expires_in":"3600"}"#.utf8)
+        OAuthStubProtocol.responseBody = Data(#"{"access_token":"at2","expires_in":"3600"}"#.utf8)
         let tokens = try await client().refresh("rt1")
         #expect(tokens.refreshToken == "rt1")
     }
@@ -122,4 +122,32 @@ final class SavedTokens: @unchecked Sendable {
     private var value: OAuthTokens?
     func set(_ t: OAuthTokens) { lock.withLock { value = t } }
     func get() -> OAuthTokens? { lock.withLock { value } }
+}
+
+/// Same as StubProtocol, with its own state: suites run in parallel, and sharing one stub
+/// let the OAuth and unsubscribe suites clear each other's recorded requests mid-run.
+final class OAuthStubProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var requests: [URLRequest] = []
+    nonisolated(unsafe) static var status = 200
+    nonisolated(unsafe) static var responseBody = Data()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        var r = request
+        if r.httpBody == nil, let stream = r.httpBodyStream {  // URLSession moves the body into a stream
+            stream.open()
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable { let n = stream.read(&buffer, maxLength: 1024); if n <= 0 { break }; data.append(buffer, count: n) }
+            stream.close()
+            r.httpBody = data
+        }
+        Self.requests.append(r)
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: nil, headerFields: [:])!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Self.responseBody)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

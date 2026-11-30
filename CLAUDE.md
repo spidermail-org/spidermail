@@ -78,7 +78,9 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - `Regex` is not `Sendable`; static regexes are marked `nonisolated(unsafe)` and must never be mutated.
 - The tracker host list in `TrackerRules` is unverified (written from memory); validate it against real newsletters before relying on it by name.
 - HTML test fixtures need valid structure: HTML5 parsing drops a bare `<td>` outside `<table>`, which can make an assertion pass for the wrong reason.
-- GreenMail integration suites share one inbox and Swift Testing runs suites in parallel: never assert exact counts of new mail, assert that your own message (unique subject) arrived.
+- GreenMail integration tests: every test gets its own mailbox via `GreenMail.freshUser()` (created on first delivery, password = address), in the suite's `init() async throws`. Never use the shared alice/bob users in tests: suites run in parallel and the dev app connects to those users, which made tests race over counts, moves and IDLE.
+- Test stubs with static state (`StubProtocol`, `OAuthStubProtocol`) must not be shared between suites; suites run in parallel.
+- Commit only after tests pass: chain `swift test ... && git commit`, never `;`.
 - GRDB records with auto-increment IDs that you insert and then need the ID of must conform to `MutablePersistableRecord`: with `PersistableRecord`, `insert` is non-mutating and `didInsert` runs on a copy (the ID is silently lost).
 - `store.messages(...)` returns newest first; sort UIDs before comparing in tests.
 - Real credentials only via environment variables; never write them into files, tests or fixtures.

@@ -7,34 +7,28 @@ import Testing
 /// Outbox against the local GreenMail server. Skipped unless SPIDER_GREENMAIL=1.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["SPIDER_GREENMAIL"] == "1"), .timeLimit(.minutes(1)))
 struct OutboxGreenMailTests {
-    let base = AccountSyncerGreenMailTests()
+    let base: AccountSyncerGreenMailTests
+
+    init() async throws {
+        base = try await AccountSyncerGreenMailTests()
+    }
 
     /// What the server itself says about a subject, over a separate connection.
+    /// What the server says about a subject in a folder, for this test's own user.
     func serverState(subject: String, folder: String) async throws -> (found: Bool, seen: Bool) {
-        let server = IMAPServer(host: "127.0.0.1", port: 3143, transportSecurity: .plainText)
-        try await server.connect()
-        try await server.login(username: base.user, password: "alice")
-        let selection = try await server.selectMailbox(folder)
-        var result = (found: false, seen: false)
-        if selection.messageCount > 0, let all = selection.latest(selection.messageCount) {
-            for info in try await server.fetchMessageInfosBulk(using: all) where info.subject == subject {
-                result = (true, info.flags.contains(.seen))
-            }
-        }
-        try await server.disconnect()
-        return result
+        try await GreenMail.serverState(user: base.user, subject: subject, folder: folder)
     }
 
     @Test func markReadAndArchiveReachTheServer() async throws {
         // GreenMail has no Archive/Trash by default and no SPECIAL-USE: roles come from the names.
         let admin = IMAPServer(host: "127.0.0.1", port: 3143, transportSecurity: .plainText)
         try await admin.connect()
-        try await admin.login(username: base.user, password: "alice")
+        try await admin.login(username: base.user, password: base.user)
         for name in ["Archive", "Trash"] { try? await admin.createMailbox(name) }
         try await admin.disconnect()
 
         let store = try base.tempStore()
-        let session = try await SwiftMailIMAPSession.connect(endpoint: base.endpoint, username: base.user, password: "alice")
+        let session = try await SwiftMailIMAPSession.connect(endpoint: base.endpoint, username: base.user, password: base.user)
         let syncer = AccountSyncer(accountID: base.user, store: store, session: session, initialWindow: 50)
         let folders = try await syncer.syncFolderList()
         #expect(folders.first { $0.name == "Archive" }?.role == "archive")
