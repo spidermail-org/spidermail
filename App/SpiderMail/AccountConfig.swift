@@ -8,9 +8,14 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     var email: String
     var displayName: String
     var imap: ServerEndpoint
+    /// Outgoing server; nil for accounts saved before sending existed. Uses the same password.
+    var smtp: ServerEndpoint?
     var username: String
 
     var passwordKeychainAccount: String { "\(username)@\(imap.host)" }
+    var address: MailAddress { MailAddress(name: displayName == email ? nil : displayName, address: email) }
+    /// Gmail files sent mail into Sent by itself; appending our own copy would duplicate it.
+    var serverSavesSentCopy: Bool { imap.host.lowercased().hasSuffix("gmail.com") }
 
     static let passwordService = "app.spidermail.imap-password"
     static let storeKeyService = "app.spidermail.store-key"
@@ -43,6 +48,17 @@ enum AccountRegistry {
 
 /// Known provider defaults, so most people only type their address and app password.
 enum ProviderPresets {
+    static func smtp(for email: String) -> ServerEndpoint? {
+        let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
+        switch domain {
+        case "gmail.com", "googlemail.com": return .init(host: "smtp.gmail.com", port: 465, security: .implicitTLS)
+        case "icloud.com", "me.com", "mac.com": return .init(host: "smtp.mail.me.com", port: 587, security: .startTLS)
+        case "fastmail.com", "fastmail.fm": return .init(host: "smtp.fastmail.com", port: 465, security: .implicitTLS)
+        case "yahoo.com", "ymail.com": return .init(host: "smtp.mail.yahoo.com", port: 465, security: .implicitTLS)
+        default: return nil
+        }
+    }
+
     static func imap(for email: String) -> ServerEndpoint? {
         let domain = email.split(separator: "@").last.map { String($0).lowercased() } ?? ""
         switch domain {

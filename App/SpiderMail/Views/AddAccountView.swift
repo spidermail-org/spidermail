@@ -8,6 +8,9 @@ struct AddAccountView: View {
     @State private var host = ""
     @State private var port = "993"
     @State private var security: TransportSecurity = .implicitTLS
+    @State private var smtpHost = ""
+    @State private var smtpPort = "465"
+    @State private var smtpSecurity: TransportSecurity = .implicitTLS
     @State private var working = false
     @State private var error: String?
 
@@ -33,6 +36,15 @@ struct AddAccountView: View {
                     Text("None (local test server)").tag(TransportSecurity.plainText)
                 }
             }
+            Section("Outgoing mail (SMTP)") {
+                TextField("Server", text: $smtpHost)
+                TextField("Port", text: $smtpPort)
+                Picker("Security", selection: $smtpSecurity) {
+                    Text("TLS").tag(TransportSecurity.implicitTLS)
+                    Text("STARTTLS").tag(TransportSecurity.startTLS)
+                    Text("None (local test server)").tag(TransportSecurity.plainText)
+                }
+            }
             if let error {
                 Text(error).foregroundStyle(.red).font(.callout)
             }
@@ -48,10 +60,16 @@ struct AddAccountView: View {
     }
 
     func applyPreset(for email: String) {
-        guard let preset = ProviderPresets.imap(for: email) else { return }
-        host = preset.host
-        port = String(preset.port)
-        security = preset.security
+        if let preset = ProviderPresets.imap(for: email) {
+            host = preset.host
+            port = String(preset.port)
+            security = preset.security
+        }
+        if let preset = ProviderPresets.smtp(for: email) {
+            smtpHost = preset.host
+            smtpPort = String(preset.port)
+            smtpSecurity = preset.security
+        }
     }
 
     func signIn() async {
@@ -61,6 +79,7 @@ struct AddAccountView: View {
         let config = AccountConfig(
             email: email, displayName: email,
             imap: ServerEndpoint(host: host, port: Int(port) ?? 993, security: security),
+            smtp: smtpHost.isEmpty ? nil : ServerEndpoint(host: smtpHost, port: Int(smtpPort) ?? 465, security: smtpSecurity),
             username: email
         )
         do {

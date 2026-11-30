@@ -1,7 +1,15 @@
+import SpiderSync
 import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    func compose(_ kind: ComposeFactory.Kind?) {
+        Task {
+            if let id = await model.startCompose(kind) { openWindow(id: "compose", value: id) }
+        }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -15,8 +23,27 @@ struct RootView: View {
             ReaderView()
         }
         .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button { compose(nil) } label: { Label("New Message", systemImage: "square.and.pencil") }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .help("New Message (⌘N)")
+                    .disabled(model.account == nil)
+            }
             ToolbarItemGroup(placement: .primaryAction) {
                 let message = model.selectedMessage
+                Button { compose(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                    .keyboardShortcut("r", modifiers: .command)
+                    .help("Reply (⌘R)")
+                    .disabled(message == nil)
+                Button { compose(.replyAll) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
+                    .keyboardShortcut("r", modifiers: [.shift, .command])
+                    .help("Reply All (⇧⌘R)")
+                    .disabled(message == nil)
+                Button { compose(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                    .keyboardShortcut("f", modifiers: [.shift, .command])
+                    .help("Forward (⇧⌘F)")
+                    .disabled(message == nil)
+                Divider()
                 Button { model.archive() } label: { Label("Archive", systemImage: "archivebox") }
                     .keyboardShortcut("a", modifiers: [.control, .command])
                     .help("Archive (⌃⌘A)")
@@ -45,6 +72,11 @@ struct RootView: View {
                 }
             }
         }
+        .onChange(of: model.draftToOpen) { _, id in
+            guard let id else { return }
+            openWindow(id: "compose", value: id)
+            model.draftToOpen = nil
+        }
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)
         }
@@ -58,6 +90,7 @@ struct RootView: View {
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var model = model
@@ -68,6 +101,18 @@ struct SidebarView: View {
                         Label(folder.name, systemImage: Self.icon(for: folder.role))
                             .badge(model.unread[folder.name] ?? 0)
                             .tag(folder.name)
+                    }
+                }
+            }
+            if !model.drafts.isEmpty {
+                Section("Drafts on this Mac") {
+                    ForEach(model.drafts) { draft in
+                        Button { openWindow(id: "compose", value: draft.id) } label: {
+                            Label(draft.subject, systemImage: draft.note == nil ? "doc.text" : "exclamationmark.triangle")
+                                .lineLimit(1)
+                        }
+                        .buttonStyle(.plain)
+                        .help(draft.note ?? "Open draft")
                     }
                 }
             }
