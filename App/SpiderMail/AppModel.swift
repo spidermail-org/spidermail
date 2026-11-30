@@ -263,6 +263,7 @@ final class AppModel {
         debugLog("connected \(config.email); loading folders")
         try await syncer.syncFolderList()
         reloadFolders(of: config.id)
+        debugLog("folders for \(config.email): \(runtime.folders.count), roles: " + runtime.folders.compactMap { f in f.role.map { "\($0)=\(f.name)" } }.joined(separator: ", "))
         startInboxWatch(runtime)
         startBackgroundSync(runtime)
         if selectedFolder == nil {
