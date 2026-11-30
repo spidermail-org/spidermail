@@ -83,6 +83,15 @@ struct ReaderView: View {
                 Divider()
                 Button("Unsubscribe…") { confirmUnsubscribe = true }
             }
+            if let m = model.selectedMessage, !model.isMine(m) {
+                Divider()
+                Button("No Reply Needed") { model.noReplyNeeded() }
+                Menu("Move Sender to") {
+                    ForEach(MailCategory.allCases, id: \.self) { category in
+                        Button(category.rawValue.capitalized) { model.moveSenders(to: category) }.disabled(category == m.category)
+                    }
+                }
+            }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium))
                 .frame(width: 34, height: 34)

@@ -50,11 +50,15 @@ public struct StoredBody: Codable, Equatable, Sendable, FetchableRecord, Persist
     public var remoteBlocked: Int64
     public var attachmentNames: String
     public var fetchedAt: Date
+    /// Plain text used for full-text search (v9): the text part, or the visible text of the HTML.
+    public var searchText: String = ""
 
     public init(
         messageRowID: Int64, raw: Data, text: String?, html: String?,
-        trackersRemoved: Int, remoteBlocked: Int, attachmentNames: [String], fetchedAt: Date = Date()
+        trackersRemoved: Int, remoteBlocked: Int, attachmentNames: [String], fetchedAt: Date = Date(),
+        searchText: String = ""
     ) {
+        self.searchText = searchText
         self.messageRowID = messageRowID
         self.raw = raw
         self.text = text

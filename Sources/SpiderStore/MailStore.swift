@@ -106,6 +106,7 @@ public final class MailStore: Sendable {
         registerLedgerMigration(&m)  // v6, MailStore+Ledger.swift
         registerThreadMigration(&m)  // v7, MailStore+Threads.swift
         registerCategoryMigration(&m) // v8, MailStore+Categories.swift
+        registerCorrectionsMigration(&m) // v9, MailStore+Corrections.swift
         return m
     }
 
@@ -124,15 +125,17 @@ public final class MailStore: Sendable {
 
     /// Full-text search, newest first. `query` is user text; it is turned into an FTS5
     /// prefix query so "invo north" matches "invoice from Northwind".
+    /// Searches subject, sender and preview, and the full text of every downloaded body.
     public func search(_ query: String, accountID: String? = nil, limit: Int = 50) throws -> [StoredMessage] {
         guard let pattern = FTS5Pattern(matchingAllPrefixesIn: query) else { return [] }
         return try dbQueue.read { db in
             try StoredMessage.fetchAll(db, sql: """
                 SELECT message.* FROM message
-                JOIN message_ft ON message_ft.rowid = message.id AND message_ft MATCH ?
-                WHERE message.hiddenByChange IS NULL AND (? IS NULL OR message.accountID = ?)
+                WHERE (message.id IN (SELECT rowid FROM message_ft WHERE message_ft MATCH ?)
+                       OR message.id IN (SELECT rowid FROM body_ft WHERE body_ft MATCH ?))
+                  AND message.hiddenByChange IS NULL AND (? IS NULL OR message.accountID = ?)
                 ORDER BY message.date DESC LIMIT ?
-                """, arguments: [pattern, accountID, accountID, limit])
+                """, arguments: [pattern, pattern, accountID, accountID, limit])
         }
     }
 }

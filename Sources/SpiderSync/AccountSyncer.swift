@@ -141,7 +141,8 @@ public actor AccountSyncer {
         )
         m.listUnsubscribePost = h.listUnsubscribePost
         m.references = h.references
-        m.category = MailClassifier.classify(.init(
+        // Your correction for this sender wins over the rules.
+        m.category = (try? store.senderCategory(h.fromAddress)) ?? MailClassifier.classify(.init(
             fromAddress: h.fromAddress, subject: h.subject, listUnsubscribe: h.listUnsubscribe != nil,
             listID: h.listID, precedence: h.precedence, autoSubmitted: h.autoSubmitted))
         return m
@@ -225,9 +226,10 @@ public actor AccountSyncer {
         let names = parsed.attachments
             .filter { $0.contentType.lowercased() != "message/rfc822" }
             .map { $0.filename ?? $0.suggestedFilename }
+        let searchText = parsed.textBody ?? html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
         return StoredBody(
             messageRowID: messageRowID, raw: raw, text: parsed.textBody, html: html,
-            trackersRemoved: trackers, remoteBlocked: blocked, attachmentNames: names
+            trackersRemoved: trackers, remoteBlocked: blocked, attachmentNames: names, searchText: searchText
         )
     }
 

@@ -354,6 +354,42 @@ final class AppModel {
         return (domain.isEmpty || shared ? local : domain).capitalized
     }
 
+    // MARK: Corrections
+
+    /// Sends the selected messages' senders to a tab from now on (and re-sorts their mail here).
+    func moveSenders(to category: MailCategory) {
+        guard let store else { return }
+        let senders = Set(selectedMessages.filter { !isMine($0) }.map { $0.fromAddress.lowercased() })
+        do {
+            for sender in senders { try store.setSenderCategory(sender, category) }
+            status = senders.count == 1 ? "Mail from \(senders.first!) goes to \(category.rawValue.capitalized)"
+                                        : "\(senders.count) senders go to \(category.rawValue.capitalized)"
+            selection = []
+            reloadMessages()
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Takes the selected conversations out of To Reply until someone writes again.
+    func noReplyNeeded() {
+        guard let store else { return }
+        do {
+            for row in selectedMessages {
+                guard let thread = row.threadID,
+                      let last = try store.threadMessages(accountID: row.accountID, threadID: thread).last, let lastID = last.id
+                else { continue }
+                try store.dismissReply(accountID: row.accountID, threadID: thread, lastMessageRowID: lastID)
+            }
+            status = "Removed from To Reply"
+            if selectedFolder == .toReply { selection = [] }
+            reloadMessages()
+            updateAllInboxesUnread()
+        } catch {
+            report(error)
+        }
+    }
+
     // MARK: Quick reply
 
     /// Sends a reply typed in the reader's reply bar, from `accountID` (default: the account that

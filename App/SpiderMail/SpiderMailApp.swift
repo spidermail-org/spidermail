@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ?? model.messages.first { $0.snippet.isEmpty == false } ?? model.messages.first
             if let id = pick?.id { model.selection = [id] }
             try? await Task.sleep(for: .seconds(3))
+            let selectionBefore = model.selection
+            model.searchText = "courier"  // a word that is only in a body, not a subject
+            let bodyHits = model.messages.count
+            model.searchText = ""
+            model.selection = selectionBefore
+            FileHandle.standardError.write(Data("[spider-mail] snapshot search: courier=\(bodyHits)\n".utf8))
             FileHandle.standardError.write(Data("[spider-mail] snapshot state: tabs=\(model.tabCounts.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) toReply=\(model.unread[.toReply] ?? -1)\n".utf8))
             // Bubbles live in a lazy scroll view: render them directly as well.
             let bubbles = VStack(spacing: 14) {

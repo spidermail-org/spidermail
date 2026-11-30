@@ -254,6 +254,18 @@ struct MessageListView: View {
         Divider()
         Button(message.flagged ? "Unflag" : "Flag") { act { model.toggleFlag() } }
         Button(message.seen ? "Mark as Unread" : "Mark as Read") { act { model.toggleRead() } }
+        if model.selectedFolder == .toReply || message.category == .primary {
+            Button("No Reply Needed") { act { model.noReplyNeeded() } }
+        }
+        if !model.isMine(message) {
+            Divider()
+            Menu("Move Sender to") {
+                ForEach(MailCategory.allCases, id: \.self) { category in
+                    Button(category.rawValue.capitalized) { act { model.moveSenders(to: category) } }
+                        .disabled(category == message.category)
+                }
+            }
+        }
     }
 }
 
