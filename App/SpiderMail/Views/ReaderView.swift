@@ -15,6 +15,9 @@ struct ReaderView: View {
                     VStack(spacing: 0) {
                         header(message)
                         Divider()
+                        if model.aiBusy != nil || model.aiCard != nil {
+                            AICardView().padding(.horizontal, 16).padding(.top, 12)
+                        }
                         if model.conversation.count > 1 {
                             if let body = model.body { privacyChips(body).padding(.horizontal, 16).padding(.top, 12) }
                             ConversationView()
@@ -71,6 +74,7 @@ struct ReaderView: View {
                 RoundIconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
                                 active: m.flagged) { model.toggleFlag() }
                 SnoozeMenu()
+                AIMenu()
                 RoundIconButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
                                 help: m.seen ? "Mark as unread (⇧⌘U)" : "Mark as read (⇧⌘U)") { model.toggleRead() }
                 moreMenu
@@ -237,6 +241,13 @@ struct ReplyBar: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ReplySuggestions(text: $text)
+            replyRow
+        }
+    }
+
+    var replyRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("Message \(firstName)", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)

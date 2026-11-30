@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import SpiderAI
 import SpiderPrivacy
 import SpiderStore
 import SpiderSync
@@ -808,6 +809,8 @@ final class AppModel {
         conversationBodies = [:]
         attachments = [:]
         imageState = .blocked
+        aiCard = nil
+        aiTask?.cancel()
         bodyTask?.cancel()
         // The message's own account and folder: unified and search lists mix both.
         guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
@@ -860,6 +863,111 @@ final class AppModel {
             }
         }
         #endif
+    }
+
+    // MARK: AI (off unless chosen in Settings; runs only when a button is clicked)
+
+    var aiConfig = AIConfig.load() { didSet { aiConfig.save() } }
+    var aiEnabled: Bool { aiConfig.kind != .off }
+
+    struct AICard: Equatable {
+        enum Kind: Equatable { case summary, translation(String) }
+        var kind: Kind
+        var text: String
+        var truncated: Bool
+        /// "On this Mac", "api.anthropic.com", ...
+        var destination: String
+        var onDevice: Bool
+    }
+    private(set) var aiCard: AICard?
+    /// What the AI is doing right now, for the reader ("Summarizing…"), or nil.
+    private(set) var aiBusy: String?
+    private var aiTask: Task<Void, Never>?
+
+    func dismissAICard() { aiCard = nil }
+
+    private func makeAI() async throws -> MailAI {
+        MailAI(provider: try await aiConfig.makeProvider(ledger: ledger))
+    }
+
+    /// The message as the AI sees it: sender, date, subject and plain text (quoted history left
+    /// out when `newPartOnly`). nil until its body is downloaded.
+    private func aiMail(_ m: StoredMessage, newPartOnly: Bool) -> AIMail? {
+        guard let id = m.id, let body = conversationBodies[id] else { return nil }
+        let full = body.text ?? body.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        let text = newPartOnly ? QuotedText.split(full).body : full
+        let from = m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>"
+        return AIMail(from: from, date: m.date, subject: m.subject, text: text)
+    }
+
+    private var aiThread: [AIMail] {
+        conversation.sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }.compactMap { aiMail($0, newPartOnly: true) }
+    }
+
+    func summarizeConversation() {
+        let thread = aiThread
+        guard !thread.isEmpty else { return }
+        runAI("Summarizing…") { ai in
+            let r = try await ai.summarize(thread)
+            return AICard(kind: .summary, text: r.text, truncated: r.truncated, destination: r.destination, onDevice: ai.isOnDevice)
+        }
+    }
+
+    /// Translates the selected message into the language this Mac uses.
+    func translateSelected() {
+        guard let m = selectedMessage, let mail = aiMail(m, newPartOnly: false) else { return }
+        let language = Self.systemLanguageName
+        runAI("Translating…") { ai in
+            let r = try await ai.translate(mail, to: language)
+            return AICard(kind: .translation(language), text: r.text, truncated: r.truncated, destination: r.destination, onDevice: ai.isOnDevice)
+        }
+    }
+
+    static var systemLanguageName: String {
+        let code = Locale.current.language.languageCode?.identifier ?? "en"
+        return Locale.current.localizedString(forLanguageCode: code)?.capitalized ?? "English"
+    }
+
+    private func runAI(_ label: String, _ work: @escaping (MailAI) async throws -> AICard) {
+        aiTask?.cancel()
+        let selected = selectedMessageID
+        aiBusy = label
+        aiTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.selectedMessageID == selected { self.aiBusy = nil } }
+            do {
+                let card = try await work(try await self.makeAI())
+                guard !Task.isCancelled, self.selectedMessageID == selected else { return }
+                self.aiCard = card
+            } catch is CancellationError {
+            } catch {
+                guard self.selectedMessageID == selected else { return }
+                self.lastError = (error as? AIError)?.description ?? "\(error)"
+            }
+        }
+    }
+
+    /// Three short replies to the selected conversation, for the reply bar.
+    func suggestReplies() async -> [String] {
+        let thread = aiThread
+        guard !thread.isEmpty, let m = selectedMessage else { return [] }
+        let me = config(m.accountID).map { $0.displayName == $0.email ? "" : $0.displayName } ?? ""
+        do {
+            return try await makeAI().suggestReplies(to: thread, myName: me).replies
+        } catch {
+            lastError = (error as? AIError)?.description ?? "\(error)"
+            return []
+        }
+    }
+
+    /// Rewrites text from the compose window. nil on failure (the error is shown).
+    func rewrite(_ text: String, style: MailAI.Style) async -> String? {
+        do {
+            return try await makeAI().rewrite(text, style: style)
+        } catch {
+            lastError = (error as? AIError)?.description ?? "\(error)"
+            return nil
+        }
     }
 
     // MARK: Attachments

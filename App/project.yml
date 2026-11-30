@@ -47,3 +47,5 @@ targets:
         product: SpiderStore
       - package: SpiderKit
         product: SpiderPrivacy
+      - package: SpiderKit
+        product: SpiderAI

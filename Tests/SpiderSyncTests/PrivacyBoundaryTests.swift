@@ -116,7 +116,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 
     /// API -> the only files allowed to use it (each records to the ledger).
     static let allowlist: [String: Set<String>] = [
-        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift"],
+        // AnthropicProvider.swift: AI calls to the provider the user chose; each is recorded (kind "ai").
+        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift"],
         "IMAPServer(": ["Sources/SpiderSync/SwiftMailIMAPSession.swift"],
         "SMTPServer(": ["Sources/SpiderSync/SwiftMailSMTPTransport.swift"],
         "WKWebView(": ["App/SpiderMail/Views/MessageWebView.swift"],

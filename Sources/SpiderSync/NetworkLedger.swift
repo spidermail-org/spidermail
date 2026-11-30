@@ -16,6 +16,7 @@ public final class NetworkLedger: Sendable {
         case oauth         // sign-in token exchange and refresh
         case remoteContent // images loaded after "Load Images"
         case browser       // a link handed to the default browser (the browser connects, not us)
+        case ai            // text sent to an AI provider you chose (cloud or a local model server)
     }
 
     let store: MailStore?

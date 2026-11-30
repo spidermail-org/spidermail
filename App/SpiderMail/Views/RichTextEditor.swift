@@ -184,6 +184,19 @@ final class RichTextController: ObservableObject {
         tv.renumberLists()
     }
 
+    /// The selection, or all text when nothing is selected, for an AI rewrite.
+    func rewriteTarget() -> (NSRange, String)? {
+        guard let tv = textView else { return nil }
+        let range = tv.selectedRange().length > 0 ? tv.selectedRange() : NSRange(location: 0, length: (tv.string as NSString).length)
+        return (range, (tv.string as NSString).substring(with: range))
+    }
+
+    /// Replaces a range with plain text (undoable).
+    func replace(_ range: NSRange, with text: String) {
+        guard let tv = textView, NSMaxRange(range) <= (tv.string as NSString).length else { return }
+        tv.insertText(NSAttributedString(string: text, attributes: RichTextConversion.baseAttributes()), replacementRange: range)
+    }
+
     /// Removes every style from the selection (text stays).
     func clearFormatting() {
         guard let tv = textView, let storage = tv.textStorage else { return }
@@ -295,6 +308,7 @@ struct FormatBar: View {
                 }
             button("textformat", "Clear formatting") { controller.clearFormatting() }
             Spacer()
+            AIRewriteMenu(controller: controller)
         }
         .padding(.horizontal, 10).padding(.vertical, 4)
     }

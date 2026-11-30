@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "SpiderPrivacy", targets: ["SpiderPrivacy"]),
         .library(name: "SpiderStore", targets: ["SpiderStore"]),
         .library(name: "SpiderSync", targets: ["SpiderSync"]),
+        .library(name: "SpiderAI", targets: ["SpiderAI"]),
         .executable(name: "spider-spike", targets: ["SpiderSpike"]),
     ],
     dependencies: [
@@ -41,6 +42,10 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
             ]
         ),
+        // AI features (summaries, reply suggestions, rewrite, translate) over interchangeable
+        // providers: on-device (Apple), a local model server, or a cloud API with the user's key.
+        // Off by default; cloud calls are recorded in the network ledger.
+        .target(name: "SpiderAI", dependencies: ["SpiderSync", "SpiderStore"]),
         // CLI: sync a real or test account into a throwaway encrypted store and report.
         .executableTarget(
             name: "SpiderSpike",
@@ -49,6 +54,7 @@ let package = Package(
         .testTarget(name: "SpiderPrivacyTests", dependencies: ["SpiderPrivacy"]),
         .testTarget(name: "SpiderStoreTests", dependencies: ["SpiderStore"]),
         .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderStore"]),
+        .testTarget(name: "SpiderAITests", dependencies: ["SpiderAI", "SpiderSync", "SpiderStore"]),
         .testTarget(
             name: "SpiderIntegrationTests",
             dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]

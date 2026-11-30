@@ -54,6 +54,7 @@ struct NetworkActivityView: View {
         case "unsubscribe": "One-click unsubscribe"
         case "remoteContent": "Images you loaded"
         case "browser": "Opened in your browser"
+        case "ai": "AI you chose (text you asked about)"
         default: kind
         }
     }

@@ -1,3 +1,4 @@
+import SpiderAI
 import SwiftUI
 
 struct SettingsView: View {
@@ -17,6 +18,7 @@ struct SettingsView: View {
                 Text("Added below where you type in new messages, replies and forwards, after a \"-- \" line. Stored in the encrypted mail database on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            AISettingsSection()
             Section("Images") {
                 if imageSenders.isEmpty {
                     Text("No senders yet. In a message, open the Images menu and choose Always Load Images.")
@@ -88,6 +90,72 @@ private struct SignatureEditor: View {
         .onDisappear {
             saveTask?.cancel()
             if loaded { model.setSignature(text, for: account.id) }
+        }
+    }
+}
+
+/// Settings > AI. Off by default. Says exactly what is sent where for each choice.
+private struct AISettingsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var key = ""
+    @State private var hasKey = false
+    @State private var keyStatus: String?
+
+    var body: some View {
+        @Bindable var model = model
+        Section("AI") {
+            Picker("Provider", selection: $model.aiConfig.kind) {
+                ForEach(AIProviderKind.allCases) { Text($0.label).tag($0) }
+            }
+            let kind = model.aiConfig.kind
+            if kind == .appleOnDevice, let why = AppleOnDeviceProvider.unavailableReason {
+                Label(why, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
+            if kind.needsKey {
+                HStack {
+                    SecureField(hasKey ? "API key saved (enter a new one to replace)" : "API key", text: $key)
+                    Button("Save") {
+                        Task {
+                            do {
+                                try await AIConfig.setKey(key, for: kind)
+                                hasKey = !key.trimmingCharacters(in: .whitespaces).isEmpty
+                                keyStatus = hasKey ? "Saved in your Keychain" : "Removed"
+                                key = ""
+                            } catch { keyStatus = "Could not save: \(error.localizedDescription)" }
+                        }
+                    }
+                    .disabled(key.isEmpty && !hasKey)
+                }
+                if let keyStatus { Text(keyStatus).font(.caption).foregroundStyle(.secondary) }
+            }
+            if kind == .anthropic || kind.needsModel {
+                TextField("Model", text: $model.aiConfig.model, prompt: Text(kind.defaultModel.isEmpty ? "Model name (required)" : kind.defaultModel))
+            }
+            if [.localServer, .openAI, .openRouter].contains(kind) {
+                TextField("Server", text: $model.aiConfig.baseURL, prompt: Text(kind.defaultBaseURL))
+            }
+            Text(explanation(kind)).font(.caption).foregroundStyle(.secondary)
+        }
+        .task(id: model.aiConfig.kind) {
+            keyStatus = nil
+            key = ""
+            hasKey = kind(model.aiConfig.kind).needsKey ? ((try? await AIConfig.key(for: model.aiConfig.kind)) ?? nil) != nil : false
+        }
+    }
+
+    private func kind(_ k: AIProviderKind) -> AIProviderKind { k }
+
+    private func explanation(_ kind: AIProviderKind) -> String {
+        let what = "the sender, date, subject and text of the message(s) you asked about (never attachments)"
+        switch kind {
+        case .off:
+            return "AI features are off. Nothing is sent anywhere."
+        case .appleOnDevice:
+            return "Summaries, replies, rewrites and translations run on this Mac with Apple's on-device model. Nothing leaves the Mac."
+        case .localServer:
+            return "When you click an AI action, \(what) goes to the model server running on this Mac. Each request is recorded in Network Activity."
+        case .anthropic, .openAI, .openRouter:
+            return "When you click an AI action, \(what) is sent to \(kind.host) and handled under its terms. Each request is recorded in Network Activity. Nothing is sent in the background."
         }
     }
 }
