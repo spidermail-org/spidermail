@@ -81,6 +81,28 @@ public final class SwiftMailIMAPSession: IMAPSession {
         try await server.fetchRawMessage(identifier: UID(uid), timeoutSeconds: 60)
     }
 
+    public func watch(folder: String) async throws -> FolderWatch {
+        // SwiftMail runs IDLE on its own connection, renews it and reconnects with backoff.
+        let idle = try await server.idle(on: folder)
+        let (signals, continuation) = FolderWatch.makeSignalStream()
+        let pump = Task {
+            for await event in idle.events {
+                switch event {
+                case .exists, .expunge, .vanished, .fetch, .fetchUID:
+                    continuation.yield()
+                default:
+                    break  // \Recent counts, flag lists, alerts: nothing to sync
+                }
+            }
+            continuation.finish()
+        }
+        return FolderWatch(changes: signals) {
+            pump.cancel()
+            continuation.finish()
+            try? await idle.done()
+        }
+    }
+
     public func disconnect() async {
         try? await server.disconnect()
     }

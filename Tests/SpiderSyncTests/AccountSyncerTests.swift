@@ -13,6 +13,11 @@ actor FakeIMAPSession: IMAPSession {
     var folders: [String: Folder] = ["INBOX": Folder()]
     var selected: String?
     private(set) var rawFetches = 0
+    private var watchers: [String: AsyncStream<Void>.Continuation] = [:]
+    private(set) var stoppedWatches = 0
+
+    private func notify(_ folder: String) { watchers[folder]?.yield() }
+    private func watchStopped() { stoppedWatches += 1 }
 
     @discardableResult
     func deliver(_ subject: String, to folder: String = "INBOX", html: String? = nil, seen: Bool = false) -> UInt32 {
@@ -25,11 +30,12 @@ actor FakeIMAPSession: IMAPSession {
         let raw = Data("From: Elin <elin@northwind.example>\r\nSubject: \(subject)\r\nMIME-Version: 1.0\r\n\(body)\r\n".utf8)
         f.messages[uid] = (header, raw)
         folders[folder] = f
+        notify(folder)
         return uid
     }
 
-    func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true }
-    func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil }
+    func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; notify(folder) }
+    func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil; notify(folder) }
 
     /// Simulates a server that renumbers a folder (new UIDVALIDITY, UIDs restart at 1).
     func renumber(_ folder: String = "INBOX") {
@@ -68,6 +74,14 @@ actor FakeIMAPSession: IMAPSession {
     func fetchRawMessage(uid: UInt32) async throws -> Data {
         rawFetches += 1
         return current.messages[uid]!.raw
+    }
+    func watch(folder: String) async throws -> FolderWatch {
+        let (changes, continuation) = FolderWatch.makeSignalStream()
+        watchers[folder] = continuation
+        return FolderWatch(changes: changes) { [weak self] in
+            continuation.finish()
+            await self?.watchStopped()
+        }
     }
     func disconnect() async {}
 }
@@ -182,6 +196,30 @@ actor FakeIMAPSession: IMAPSession {
         await server.expunge(uid)
         _ = try await s.syncFolder("INBOX")
         #expect(try store.body(messageRowID: body.messageRowID) == nil)
+    }
+
+    @Test func pushSyncsOnServerChangesAndStopsOnCancel() async throws {
+        await server.deliver("Before watching")
+        let s = syncer()
+        try await s.syncFolderList()
+
+        var reports = s.push(folder: "INBOX").makeAsyncIterator()
+        let catchUp = try #require(try await reports.next())
+        #expect(catchUp.added == 1)
+
+        await server.deliver("Pushed")
+        let pushed = try #require(try await reports.next())
+        #expect(pushed.added == 1)
+
+        await server.setSeen(1)
+        let flagged = try #require(try await reports.next())
+        #expect(flagged.flagChanges == 1)
+        #expect(try store.unreadCount(accountID: "acct", mailbox: "INBOX") == 1)
+
+        reports = s.push(folder: "INBOX").makeAsyncIterator()  // drops the first stream: its task is cancelled
+        _ = try await reports.next()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await server.stoppedWatches >= 1)
     }
 
     @Test func unknownFolderThrows() async throws {

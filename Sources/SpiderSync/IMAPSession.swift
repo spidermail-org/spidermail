@@ -115,5 +115,27 @@ public protocol IMAPSession: Sendable {
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
     /// Full RFC 822 source of one message, without setting \Seen.
     func fetchRawMessage(uid: UInt32) async throws -> Data
+    /// Push notifications for one folder (IMAP IDLE on a separate connection). The stream
+    /// yields a bare "something changed" signal; the caller re-syncs to find out what.
+    func watch(folder: String) async throws -> FolderWatch
     func disconnect() async
+}
+
+/// A running folder watch. Signals are coalesced: while the consumer is busy, any number of
+/// server events collapse into one pending signal.
+public struct FolderWatch: Sendable {
+    public let changes: AsyncStream<Void>
+    private let onStop: @Sendable () async -> Void
+
+    public init(changes: AsyncStream<Void>, onStop: @escaping @Sendable () async -> Void) {
+        self.changes = changes
+        self.onStop = onStop
+    }
+
+    public func stop() async { await onStop() }
+
+    /// A coalescing signal stream (at most one pending signal) and its continuation.
+    public static func makeSignalStream() -> (AsyncStream<Void>, AsyncStream<Void>.Continuation) {
+        AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
 }

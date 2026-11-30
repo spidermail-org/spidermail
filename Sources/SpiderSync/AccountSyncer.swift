@@ -109,6 +109,33 @@ public actor AccountSyncer {
         )
     }
 
+    // MARK: Push
+
+    /// Watches a folder with IDLE and re-syncs it whenever the server reports a change.
+    /// Yields one report per sync (the first one runs immediately, to catch up).
+    /// Cancelling the consuming task stops the watch and closes its connection.
+    public nonisolated func push(folder: String) -> AsyncThrowingStream<FolderReport, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let watch = try await self.session.watch(folder: folder)
+                    defer { Task { await watch.stop() } }
+                    continuation.yield(try await self.syncFolder(folder))
+                    for await _ in watch.changes {
+                        try Task.checkCancellation()
+                        continuation.yield(try await self.syncFolder(folder))
+                    }
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
     // MARK: Bodies
 
     /// Returns the cached body, or downloads it (without marking it read), runs it through the

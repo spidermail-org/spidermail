@@ -55,3 +55,32 @@ struct AccountSyncerGreenMailTests {
         await session.disconnect()
     }
 }
+
+@Suite(.enabled(if: ProcessInfo.processInfo.environment["SPIDER_GREENMAIL"] == "1"), .timeLimit(.minutes(1)))
+struct PushGreenMailTests {
+    @Test func idlePushDeliversNewMail() async throws {
+        let base = AccountSyncerGreenMailTests()
+        let store = try base.tempStore()
+        let session = try await SwiftMailIMAPSession.connect(endpoint: base.endpoint, username: base.user, password: "alice")
+        let syncer = AccountSyncer(accountID: base.user, store: store, session: session, initialWindow: 5)
+        try await syncer.syncFolderList()
+
+        var reports = syncer.push(folder: "INBOX").makeAsyncIterator()
+        _ = try await reports.next()  // catch-up sync
+
+        let subject = "Push probe \(UUID().uuidString.prefix(8))"
+        let clock = ContinuousClock()
+        let sent = clock.now
+        try await base.send(subject, html: "<p>push</p>")
+
+        // Other suites may deliver too: keep reading pushed syncs until ours is stored.
+        // The suite's time limit fails the test if push never delivers it.
+        var arrived = false
+        while !arrived, try await reports.next() != nil {
+            arrived = try store.messages(accountID: base.user, mailbox: "INBOX", limit: 50).contains { $0.subject == subject }
+        }
+        print("IDLE push: send -> stored in \(clock.now - sent)")
+        #expect(arrived)
+        await session.disconnect()
+    }
+}
