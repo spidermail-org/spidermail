@@ -22,10 +22,21 @@ final class AppModel {
     var selectedFolder: String? {
         didSet { guard selectedFolder != oldValue else { return }; folderChanged() }
     }
-    var selectedMessageID: Int64? {
-        didSet { guard selectedMessageID != oldValue else { return }; messageChanged() }
+    /// Selected message rows. The reader shows a message only when exactly one is selected.
+    var selection: Set<Int64> = [] {
+        didSet {
+            guard selection != oldValue else { return }
+            let single = selection.count == 1 ? selection.first : nil
+            let oldSingle = oldValue.count == 1 ? oldValue.first : nil
+            if single != oldSingle { messageChanged() }
+        }
     }
-    var selectedMessage: StoredMessage? { messages.first { $0.id == selectedMessageID } }
+    var selectedMessageID: Int64? {
+        get { selection.count == 1 ? selection.first : nil }
+        set { selection = newValue.map { [$0] } ?? [] }
+    }
+    var selectedMessage: StoredMessage? { selectedMessageID.flatMap { id in messages.first { $0.id == id } } }
+    var selectedMessages: [StoredMessage] { messages.filter { $0.id.map(selection.contains) ?? false } }
 
     private var store: MailStore?
     private var session: SwiftMailIMAPSession?
@@ -215,23 +226,39 @@ final class AppModel {
     }
     private(set) var undoOffer: UndoOffer?
 
+    /// In Trash or Junk, Delete means "delete permanently" and needs confirmation.
+    var inTrashOrJunk: Bool {
+        let role = folders.first { $0.name == selectedFolder }?.role
+        return role == "trash" || role == "junk"
+    }
+    var confirmPermanentDelete = false
+
     func archive() { perform(.archive) }
-    func trash() { perform(.trash) }
-    func toggleRead() { if let m = selectedMessage { perform(.markRead(!m.seen)) } }
-    func toggleFlag() { if let m = selectedMessage { perform(.flag(!m.flagged)) } }
+    func trash() {
+        if inTrashOrJunk { confirmPermanentDelete = !selectedMessages.isEmpty } else { perform(.trash) }
+    }
+    func deletePermanentlyConfirmed() { perform(.deletePermanently) }
+    /// Mixed selections go to "read" / "flagged" first, as in Apple Mail.
+    func toggleRead() { let m = selectedMessages; if !m.isEmpty { perform(.markRead(m.contains { !$0.seen })) } }
+    func toggleFlag() { let m = selectedMessages; if !m.isEmpty { perform(.flag(m.contains { !$0.flagged })) } }
 
     func perform(_ action: MailAction) {
-        guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
-        let isMove = action == .archive || action == .trash
-        let next = isMove ? neighbour(of: message) : nil
+        let targets = selectedMessages
+        guard let syncer, let folder = selectedFolder, !targets.isEmpty else { return }
+        let hides = action == .archive || action == .trash || action == .deletePermanently
+        let next = hides ? neighbour(after: targets) : nil
         Task {
             do {
-                let ticket = try await syncer.perform(action, mailbox: folder, uids: [message.uid])
-                if isMove { selectedMessageID = next }
+                let ticket = try await syncer.perform(action, mailbox: folder, uids: targets.map(\.uid))
+                if hides { selectedMessageID = next }
                 reloadMessages()
-                undoOffer = UndoOffer(label: Self.label(for: action), target: .change(ticket))
-                // Moves wait out the undo window before they are sent; flags go now.
-                scheduleFlush(after: isMove ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
+                if action == .deletePermanently {
+                    status = Self.label(for: action, count: targets.count)  // nothing to undo
+                } else {
+                    undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .change(ticket))
+                }
+                // Moves wait out the undo window before they are sent; everything else goes now.
+                scheduleFlush(after: ticket.kind.isMove ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
             } catch {
                 report(error)
             }
@@ -253,7 +280,7 @@ final class AppModel {
                 }
                 reloadMessages()
                 if ticket.kind.isMove, ticket.mailbox == selectedFolder {
-                    selectedMessageID = messages.first { $0.uid == ticket.uids.first }?.id
+                    selection = Set(messages.filter { ticket.uids.contains($0.uid) }.compactMap(\.id))
                 } else {
                     scheduleFlush(after: 0)  // the reversing flag change
                 }
@@ -300,20 +327,25 @@ final class AppModel {
         }
     }
 
-    private func neighbour(of message: StoredMessage) -> Int64? {
-        guard let i = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        if i + 1 < messages.count { return messages[i + 1].id }
-        return i > 0 ? messages[i - 1].id : nil
+    /// The message to select after the targets disappear: the next one below them, else above.
+    private func neighbour(after targets: [StoredMessage]) -> Int64? {
+        let ids = Set(targets.compactMap(\.id))
+        let indices = messages.indices.filter { messages[$0].id.map(ids.contains) ?? false }
+        guard let last = indices.max(), let first = indices.min() else { return nil }
+        if let below = messages[(last + 1)...].first(where: { !($0.id.map(ids.contains) ?? false) }) { return below.id }
+        return first > 0 ? messages[first - 1].id : nil
     }
 
-    static func label(for action: MailAction) -> String {
-        switch action {
-        case .archive: "Archived"
-        case .trash: "Moved to Trash"
-        case .markRead(true): "Marked as read"
-        case .markRead(false): "Marked as unread"
-        case .flag(true): "Flagged"
-        case .flag(false): "Unflagged"
+    static func label(for action: MailAction, count: Int = 1) -> String {
+        let n = count == 1 ? "" : " \(count) messages"
+        return switch action {
+        case .archive: "Archived\(n)"
+        case .trash: "Moved\(n) to Trash"
+        case .deletePermanently: count == 1 ? "Deleted permanently" : "Deleted \(count) messages permanently"
+        case .markRead(true): "Marked\(n) as read"
+        case .markRead(false): "Marked\(n) as unread"
+        case .flag(true): "Flagged\(n)"
+        case .flag(false): "Unflagged\(n)"
         }
     }
 
@@ -364,9 +396,31 @@ final class AppModel {
         }
     }
 
+    /// Deletes the draft here and queues removal of its server copy.
     func deleteDraft(_ id: Int64) {
-        try? store?.deleteDraft(id: id)
-        reloadDrafts()
+        guard let syncer else { return }
+        Task {
+            do {
+                try await syncer.discardDraft(id: id)
+                reloadDrafts()
+                scheduleFlush(after: 0)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    /// Puts the draft's current version in the server's Drafts folder (when the server allows
+    /// doing that without leaving stale copies behind), so other devices see it.
+    func mirrorDraft(_ id: Int64) {
+        guard let syncer else { return }
+        Task {
+            do {
+                if try await syncer.mirrorDraft(id: id) { scheduleFlush(after: 0) }
+            } catch {
+                status = "Draft kept on this Mac; could not save it to the server"
+            }
+        }
     }
 
     /// Queues the message (Undo Send window) and closes the draft. Returns false if it was refused.

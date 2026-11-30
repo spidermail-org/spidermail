@@ -31,6 +31,7 @@ struct RootView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 let message = model.selectedMessage
+                let any = !model.selectedMessages.isEmpty
                 Button { compose(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                     .keyboardShortcut("r", modifiers: .command)
                     .help("Reply (⌘R)")
@@ -47,24 +48,26 @@ struct RootView: View {
                 Button { model.archive() } label: { Label("Archive", systemImage: "archivebox") }
                     .keyboardShortcut("a", modifiers: [.control, .command])
                     .help("Archive (⌃⌘A)")
-                    .disabled(message == nil)
-                Button { model.trash() } label: { Label("Trash", systemImage: "trash") }
-                    .keyboardShortcut(.delete, modifiers: [])
-                    .help("Move to Trash (Delete)")
-                    .disabled(message == nil)
+                    .disabled(!any)
+                Button { model.trash() } label: {
+                    Label(model.inTrashOrJunk ? "Delete Permanently" : "Trash", systemImage: model.inTrashOrJunk ? "trash.slash" : "trash")
+                }
+                .keyboardShortcut(.delete, modifiers: [])
+                .help(model.inTrashOrJunk ? "Delete Permanently (Delete)" : "Move to Trash (Delete)")
+                .disabled(!any)
                 Button { model.toggleFlag() } label: {
                     Label(message?.flagged == true ? "Unflag" : "Flag", systemImage: message?.flagged == true ? "flag.slash" : "flag")
                 }
                 .keyboardShortcut("l", modifiers: [.shift, .command])
                 .help("Flag (⇧⌘L)")
-                .disabled(message == nil)
+                .disabled(!any)
                 Button { model.toggleRead() } label: {
                     Label(message?.seen == false ? "Mark as Read" : "Mark as Unread",
                           systemImage: message?.seen == false ? "envelope.open" : "envelope.badge")
                 }
                 .keyboardShortcut("u", modifiers: [.shift, .command])
                 .help("Mark as Read/Unread (⇧⌘U)")
-                .disabled(message == nil)
+                .disabled(!any)
             }
             ToolbarItem(placement: .status) {
                 if !model.status.isEmpty {
@@ -76,6 +79,14 @@ struct RootView: View {
             guard let id else { return }
             openWindow(id: "compose", value: id)
             model.draftToOpen = nil
+        }
+        .confirmationDialog(
+            model.selectedMessages.count == 1 ? "Delete this message permanently?" : "Delete \(model.selectedMessages.count) messages permanently?",
+            isPresented: $model.confirmPermanentDelete
+        ) {
+            Button("Delete Permanently", role: .destructive) { model.deletePermanentlyConfirmed() }
+        } message: {
+            Text("They are removed from the server and cannot be recovered.")
         }
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)

@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 spider-mail: a native macOS email client in Swift. Personal project. The wedge is privacy you can verify: open source, zero connections to anything but the user's mail provider, encrypted local store, in-app network ledger. Never add read receipts, telemetry, an account system, or cloud AI on by default. Plan: `docs/mvp-plan.md`; phase findings: `docs/m0-findings.md`; competitor research: `research/`.
 
-Currently in M2 (writes): outbox (read/flag/archive/trash with undo) and sending (compose, reply/all, forward, attachments, Undo Send, local drafts) are done in engine and app. Remaining M2: mirror drafts to the server's Drafts folder, permanent delete from Trash, multi-select.
+M2 (writes) is functionally complete: outbox (read/flag/archive/trash/permanent delete, undo), sending (compose, reply/all, forward, attachments, Undo Send), drafts mirrored to the server, multi-select. Next per docs/mvp-plan.md: M3 privacy wedge (network ledger, unsubscribe) and M4 (Microsoft OAuth, keyboard set).
 
 ## Commands
 ```sh
@@ -52,8 +52,11 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - Sending (`Outgoing.swift`, `AccountSyncer+Send.swift`, `MailStore+Send.swift`, migration `v4-send`): `OutgoingMessage` is our Codable model with a fixed Message-ID; drafts and the `outgoing` queue store it as JSON in the encrypted DB. `queueSend` waits `defaultUndoSendDelay` (10 s); `claimDueOutgoing` atomically marks rows `sending` before any network call (no double send). Only `SendFailure.retryable` is retried (backoff, 5 attempts); `permanent` and `unsafeToRetry` go back to Drafts with a note. Rows still `sending` at launch are never resent: `recoverInterruptedSends()` (call once at launch, before any flush) returns them as drafts. Sent copy via IMAP APPEND unless `saveSentCopy` is false (Gmail files its own). SMTP is a fresh connection per send.
 - `ComposeFactory` builds reply/reply-all/forward from the original's raw source: Reply-To wins, reply-all drops me (case-insensitive) and dedupes, a note to self replies to me, References/In-Reply-To set, forwards carry the original attachments.
 - App compose: `WindowGroup(id: "compose", for: Int64.self)` keyed by draft ID; the draft in the store is the source of truth (autosave 1 s after typing and on close). `AppModel.draftToOpen` asks `RootView` to open a compose window (Undo Send). Attachments need the `files.user-selected.read-only` entitlement.
+- Permanent delete = outbox kind `expunge` (\\Deleted + UID EXPUNGE). Allowed only from Trash/Junk, UI confirms first, no undo, never retried. Requires UIDPLUS: plain EXPUNGE would also remove messages other clients marked \\Deleted.
+- Server drafts: `mirrorDraft` APPENDs the current version to the Drafts folder and queues an `expunge` of the previous copy (`draft.serverFolder/serverUID`, migration `v5-server-drafts`). Send and discard queue removal of the server copy. Skipped without a Drafts folder or UIDPLUS. `MailStore.saveDraft` updates only payload/updatedAt for existing drafts: rewriting the row would drop the server-copy UID and leave stale copies. The app mirrors when a compose window closes with the draft kept. Opening server-side drafts made on other devices is not implemented yet.
+- App selection is `AppModel.selection: Set<Int64>`; `selectedMessageID` is a computed single-selection view. Actions apply to all selected messages.
 - Archive destination: `\Archive` role, else `\All` (Gmail "All Mail" = archive). Trash: `\Trash`. Roles come from SPECIAL-USE, else `FolderRole.guess(fromName:)`.
-- Still to build: CONDSTORE/QRESYNC fast path; permanent delete from Trash; multi-select actions; all networking through one module so the network ledger cannot be bypassed.
+- Still to build: CONDSTORE/QRESYNC fast path; editing server drafts from other devices; all networking through one module so the network ledger cannot be bypassed (M3).
 
 ## Gotchas
 - Minimum is **macOS 15** because SwiftMail / swift-nio-imap require it.

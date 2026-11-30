@@ -92,6 +92,11 @@ Estimates assume one developer, part-time. They are rough guesses, not commitmen
 
 Total: about 20 weeks part-time (2 + 4 + 4 + 3 + 4 + 3). M4 and M5 each gained a week for OAuth work.
 
+## Progress (2026-11-30)
+- M0 done (findings in docs/m0-findings.md), except the real-provider test, which needs the owner's app password.
+- M1 done: sync engine (folders, incremental sync, flags, deletions, UIDVALIDITY), IDLE push, bodies through the privacy pipeline, SwiftUI app.
+- M2 done: outbox with undo (read, flag, archive, trash, permanent delete), compose/reply/forward/attachments, Undo Send, drafts mirrored to the server, multi-select. Ahead of the M2 plan: Undo Send and the privacy pipeline (M3) were built early.
+
 ## 5. Risks
 
 | Risk | Impact | Mitigation |

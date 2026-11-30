@@ -16,6 +16,8 @@ struct ReaderView: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+        } else if model.selection.count > 1 {
+            ContentUnavailableView("\(model.selection.count) Messages Selected", systemImage: "envelope.stack")
         } else {
             ContentUnavailableView("No Message Selected", systemImage: "envelope")
         }

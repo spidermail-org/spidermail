@@ -105,7 +105,10 @@ struct ComposeView: View {
         }
         .onDisappear {
             guard !closed else { return }
-            Task { await save() }
+            Task {
+                await save()
+                model.mirrorDraft(draftID)  // window closed with the draft kept: copy it to the server
+            }
         }
     }
 

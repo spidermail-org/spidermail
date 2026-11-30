@@ -6,15 +6,18 @@ struct MessageListView: View {
 
     var body: some View {
         @Bindable var model = model
-        List(model.messages, id: \.id, selection: $model.selectedMessageID) { message in
+        List(model.messages, id: \.id, selection: $model.selection) { message in
             MessageRow(message: message)
-                .contextMenu {
-                    Button("Archive") { act(on: message) { model.archive() } }
-                    Button("Move to Trash") { act(on: message) { model.trash() } }
-                    Divider()
-                    Button(message.flagged ? "Unflag" : "Flag") { act(on: message) { model.toggleFlag() } }
-                    Button(message.seen ? "Mark as Unread" : "Mark as Read") { act(on: message) { model.toggleRead() } }
-                }
+        }
+        .contextMenu(forSelectionType: Int64.self) { ids in
+            // Right-clicking a row outside the selection acts on that row alone.
+            if !ids.isEmpty {
+                Button("Archive") { act(on: ids) { model.archive() } }
+                Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { act(on: ids) { model.trash() } }
+                Divider()
+                Button("Flag / Unflag") { act(on: ids) { model.toggleFlag() } }
+                Button("Mark as Read / Unread") { act(on: ids) { model.toggleRead() } }
+            }
         }
         .listStyle(.inset)
         .safeAreaInset(edge: .bottom) {
@@ -35,8 +38,8 @@ struct MessageListView: View {
 
 extension MessageListView {
     /// Context-menu actions apply to the row that was right-clicked.
-    func act(on message: StoredMessage, _ action: () -> Void) {
-        model.selectedMessageID = message.id
+    func act(on ids: Set<Int64>, _ action: () -> Void) {
+        model.selection = ids
         action()
     }
 }
