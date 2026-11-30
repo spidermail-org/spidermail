@@ -23,7 +23,7 @@ python3 dev/make-mime-fixtures.py                                 # regenerate T
 ```
 
 ## Layout and architecture
-- `SpiderPrivacy`: pure logic, no deps, no I/O (link tag cleaning, tracker pixel removal). Keep it dependency-free.
+- `SpiderPrivacy`: no I/O. `MailHTMLPipeline` (SwiftSoup) runs sanitise -> remove trackers -> gate remote content -> clean links, in that order; trackers stay removed even when remote content is allowed. `TrackerRules` has the host list and pixel heuristics; `LinkCleaner` strips tracking query params.
 - `SpiderStore`: GRDB over SQLCipher. Whole DB file is encrypted with a raw 32-byte key (from Keychain in the app). FTS5 table `message_ft` is synchronized with `message`. Schema changes go through new `DatabaseMigrator` migrations, never edits to `v1`.
 - Mail protocols and MIME come from **SwiftMail** (`IMAPServer`, `SMTPServer`, `EMLParser`), decided in M0. App code should go through our own facade, not SwiftMail types directly, so it can be forked or replaced.
 - `SpiderIMAP`: M0 spike on swift-nio-imap's `IMAPCommands` layer; to be rewritten on SwiftMail in M1 (IMAPCommands has a fixed 8 KiB line limit). `MIMEHeader` holds RFC 2047 / 5322 helpers.
@@ -38,5 +38,6 @@ python3 dev/make-mime-fixtures.py                                 # regenerate T
 - `Vendor/GRDB` is a modified copy of GRDB 7.12.1 (SQLCipher enabled, tests removed). Don't add the upstream GRDB package; it would link system SQLite and conflict. Update steps are in `Vendor/GRDB/Package.swift`.
 - NIO IMAP types: use their `String(_:)` initialisers (`String(capability)`, `String(internetMessageDate)`), not `String(describing:)`, which gives debug output.
 - `Regex` is not `Sendable`; static regexes are marked `nonisolated(unsafe)` and must never be mutated.
-- `TrackerScrubber` is regex-based for the spike and its tracker host list is unverified; it must move to a real HTML parser before shipping.
+- The tracker host list in `TrackerRules` is unverified (written from memory); validate it against real newsletters before relying on it by name.
+- HTML test fixtures need valid structure: HTML5 parsing drops a bare `<td>` outside `<table>`, which can make an assertion pass for the wrong reason.
 - Real credentials only via environment variables; never write them into files, tests or fixtures.

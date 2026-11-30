@@ -1,5 +1,5 @@
 {
-  "originHash" : "b4eee71cd1c44368aabc25aaf1978431a76114fb7c8e4fb4d65674365ea7d1b2",
+  "originHash" : "f6e3f946723f677a2c5df5a341d32d3074352de55d552ec576bf75847a005475",
   "pins" : [
     {
       "identity" : "sqlcipher.swift",
@@ -203,8 +203,16 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Cocoanetics/SwiftMail.git",
       "state" : {
-        "branch" : "7f7e930d6b66ca32bf203b96530607da651caf33",
         "revision" : "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"
+      }
+    },
+    {
+      "identity" : "swiftsoup",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/scinfu/SwiftSoup.git",
+      "state" : {
+        "revision" : "83ccafb50878ed7ea8886f4a3b107fa4caece252",
+        "version" : "2.14.5"
       }
     }
   ],

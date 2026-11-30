@@ -52,9 +52,16 @@
 - Also available, not yet exercised: QRESYNC/CONDSTORE resync helpers, reconnect policy, named parallel connections, XOAUTH2 for IMAP and SMTP, APPEND for drafts, Outlook .msg parsing.
 - Gmail: `fetchGmailAttributes` reads labels/thread IDs on named connections, but the README marks X-GM-EXT-1 as not implemented, so changing labels needs checking before we rely on it. My earlier "Gmail labels and threads" claim was too broad.
 
+## Spike 7: HTML privacy pipeline on SwiftSoup 2.14.5 (MIT). DONE, replaces the regex scrubber
+- `MailHTMLPipeline` in `SpiderPrivacy`: (1) sanitise: drop script/noscript/iframe/frame/object/embed/applet/base/template/audio/video, all `<link>`, `meta[http-equiv]`, comments, `on*` handlers, `javascript:`/`vbscript:`/non-image `data:` URLs (scheme matched with whitespace removed), unwrap `<form>`; (2) remove trackers from `img`/`input[type=image]`, `srcset`, `background=`, inline `style` and `<style>` CSS (`url()`, `@import`); (3) gate remaining remote content by moving it to `data-spider-blocked-*` attributes for "Load Images"; (4) clean link tracking parameters.
+- `TrackerRules` holds the host list and size/visibility heuristics (host list still unverified).
+- 15 pipeline tests, including the cases the regex version got wrong: `>` inside attributes, uppercase/unquoted attributes, images in comments, srcset/CSS/background trackers, malformed HTML.
+- Speed: 453 KiB synthetic newsletter (2,000 rows) in 0.16 s release, 0.7 s debug.
+- Known limits: CSS `url()` handling is still regex-based inside CSS text (fine for `url()`; `image-set()` and escaped URLs not handled). WebKit content rule lists must still block all network loads as the second layer.
+- Test lesson: a bare `<td>` outside `<table>` is dropped by HTML5 parsing, which made one assertion pass for the wrong reason. Test fixtures need valid structure.
+
 ## Still open in M0
-1. **HTML parser** for the privacy pipeline (see Spike 3).
-2. **Real providers** with an app password (see Spike 4 instructions), now through SwiftMail.
+1. **Real providers** with an app password (see Spike 4 instructions), now through SwiftMail.
 4. **Real providers**: run the spike against your own Gmail / iCloud / Fastmail with an app password. You do this yourself; credentials only go through environment variables:
    ```
    SPIDER_IMAP_HOST=imap.gmail.com SPIDER_IMAP_USER=you@gmail.com SPIDER_IMAP_PASS='app password' swift run spider-spike invoice

@@ -18,10 +18,15 @@ let package = Package(
         // SwiftMail 1.18.0 (BSD-2-Clause): MIME parsing (and IMAP/SMTP, under evaluation).
         .package(url: "https://github.com/Cocoanetics/SwiftMail.git", revision: "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.64.0"),
+        // SwiftSoup (MIT): HTML parsing for the privacy pipeline.
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
     ],
     targets: [
-        // Pure logic: tracker pixel removal, link tag cleaning. No dependencies, no I/O.
-        .target(name: "SpiderPrivacy"),
+        // Privacy pipeline: HTML sanitising, tracker removal, remote-content gating, link cleaning. No I/O.
+        .target(
+            name: "SpiderPrivacy",
+            dependencies: [.product(name: "SwiftSoup", package: "SwiftSoup")]
+        ),
         // Encrypted local mail store (SQLCipher) with FTS5 search.
         .target(
             name: "SpiderStore",
