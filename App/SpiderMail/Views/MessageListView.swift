@@ -2,65 +2,189 @@ import SpiderStore
 import SpiderSync
 import SwiftUI
 
+/// The middle pane: header, search, and the message rows. Selection is handled here (not by
+/// List) so rows can be styled freely: click, ⌘-click (toggle), ⇧-click (range), arrow keys
+/// and j/k, ⇧+arrows to extend.
 struct MessageListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage("singleKeyShortcuts") private var singleKeyShortcuts = true
     @FocusState private var searchFocused: Bool
+    @FocusState private var listFocused: Bool
+    @State private var anchor: Int64?
+    let sidebarCollapsed: Bool
+    let expandSidebar: () -> Void
 
     var body: some View {
         @Bindable var model = model
-        List(model.messages, id: \.id, selection: $model.selection) { message in
-            MessageRow(message: message, badge: badge(for: message))
-        }
-        .searchable(text: $model.searchText, placement: .toolbar, prompt: "Search all folders")
-        .searchFocused($searchFocused)
-        .onKeyPress(phases: .down) { press in handleKey(press) }
-        .contextMenu(forSelectionType: Int64.self) { ids in
-            // Right-clicking a row outside the selection acts on that row alone.
-            if !ids.isEmpty {
-                Button("Archive") { act(on: ids) { model.archive() } }
-                Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { act(on: ids) { model.trash() } }
-                Divider()
-                Button("Flag / Unflag") { act(on: ids) { model.toggleFlag() } }
-                Button("Mark as Read / Unread") { act(on: ids) { model.toggleRead() } }
+        VStack(spacing: 0) {
+            header
+            searchField
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(model.messages, id: \.id) { message in
+                            MessageRow(message: message,
+                                       selected: message.id.map(model.selection.contains) ?? false,
+                                       ringColor: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(message.accountID)) : nil,
+                                       tag: tag(for: message))
+                                .id(message.id)
+                                .contentShape(.rect)
+                                .onTapGesture { click(message) }
+                                .contextMenu { contextMenu(for: message) }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                }
+                .focusable()
+                .focusEffectDisabled()
+                .focused($listFocused)
+                .onKeyPress(phases: .down) { press in handleKey(press, proxy: proxy) }
             }
-        }
-        .listStyle(.inset)
-        .safeAreaInset(edge: .bottom) {
-            if let offer = model.undoOffer {
-                UndoBar(offer: offer)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            .overlay {
+                if model.messages.isEmpty, model.isSearching {
+                    ContentUnavailableView.search(text: model.searchText)
+                } else if model.messages.isEmpty, model.selectedFolder != nil {
+                    ContentUnavailableView("No Messages", systemImage: "tray")
+                }
             }
-        }
-        .animation(.snappy, value: model.undoOffer)
-        .overlay {
-            if model.messages.isEmpty, model.isSearching {
-                ContentUnavailableView.search(text: model.searchText)
-            } else if model.messages.isEmpty, model.selectedFolder != nil {
-                ContentUnavailableView("No Messages", systemImage: "tray")
+            .safeAreaInset(edge: .bottom) {
+                if let offer = model.undoOffer {
+                    UndoBar(offer: offer).transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(.snappy, value: model.undoOffer)
         }
-        .navigationTitle(model.isSearching ? "Search" : model.title(of: model.selectedFolder))
+        .background {
+            // ⌘K focuses search from anywhere in the window.
+            Button("") { searchFocused = true }.keyboardShortcut("k", modifiers: .command).hidden()
+        }
     }
-}
 
-extension MessageListView {
-    /// Where a row comes from, when the list mixes folders or accounts.
-    func badge(for message: StoredMessage) -> String? {
-        let multi = model.accounts.count > 1
-        if model.isSearching { return multi ? "\(message.accountID) · \(message.mailbox)" : message.mailbox }
-        if model.selectedFolder == .allInboxes { return message.accountID }
+    // MARK: Header and search
+
+    var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if sidebarCollapsed {
+                Button(action: expandSidebar) { Image(systemName: "sidebar.left") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Show sidebar")
+                    .padding(.leading, 64)  // clear of the traffic lights
+            }
+            Text(model.isSearching ? "Search" : model.title(of: model.selectedFolder))
+                .font(.system(size: 19, weight: .semibold)).lineLimit(1)
+            Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, sidebarCollapsed ? 14 : 18)
+        .padding(.bottom, 10)
+    }
+
+    var subtitle: String {
+        if model.isSearching { return "\(model.messages.count) result\(model.messages.count == 1 ? "" : "s")" }
+        if !model.status.isEmpty, model.status != "Error" { return model.status }
+        let unread = model.messages.filter { !$0.seen }.count
+        switch model.selectedFolder {
+        case .allInboxes: return "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s") · \(unread) unread"
+        case .flagged: return "\(model.messages.count) flagged"
+        default: return unread > 0 ? "\(unread) unread" : ""
+        }
+    }
+
+    var searchField: some View {
+        @Bindable var model = model
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Search everything", text: $model.searchText)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit { listFocused = true }
+                .onKeyPress(.escape) {
+                    model.searchText = ""
+                    listFocused = true
+                    return .handled
+                }
+            if !model.searchText.isEmpty {
+                Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
+            } else {
+                Text("⌘K").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Theme.field, in: .rect(cornerRadius: 5))
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Theme.card, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Theme.cardBorder, lineWidth: 1))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    /// Where a row comes from, when the list mixes accounts or folders.
+    func tag(for message: StoredMessage) -> (text: String, color: Color)? {
+        let color = Theme.accountColor(model.accountIndex(message.accountID))
+        let account = model.accountLabel(message.accountID)  // "Alice", "Northwind", or a display name
+        if model.isSearching || model.selectedFolder == .flagged {
+            return (model.accounts.count > 1 ? "\(account) · \(message.mailbox)" : message.mailbox, color)
+        }
+        if model.selectedFolder == .allInboxes, model.accounts.count > 1 { return (account, color) }
         return nil
     }
 
-    /// Gmail-style single keys. Only reaches here while the list has focus, so typing in a
-    /// text field never triggers them; modified keys (⌘, ⌃, ⌥) are left to the menus.
-    func handleKey(_ press: KeyPress) -> KeyPress.Result {
+    // MARK: Selection
+
+    func click(_ message: StoredMessage) {
+        guard let id = message.id else { return }
+        listFocused = true
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) {
+            if model.selection.contains(id) { model.selection.remove(id) } else { model.selection.insert(id) }
+            anchor = id
+        } else if flags.contains(.shift), let anchor, let range = range(from: anchor, to: id) {
+            model.selection = range
+        } else {
+            model.selection = [id]
+            anchor = id
+        }
+    }
+
+    func range(from a: Int64, to b: Int64) -> Set<Int64>? {
+        let ids = model.messages.compactMap(\.id)
+        guard let i = ids.firstIndex(of: a), let j = ids.firstIndex(of: b) else { return nil }
+        return Set(ids[min(i, j)...max(i, j)])
+    }
+
+    func move(by offset: Int, extend: Bool, proxy: ScrollViewProxy) {
+        let ids = model.messages.compactMap(\.id)
+        guard !ids.isEmpty else { return }
+        let current = (anchor.flatMap { model.selection.contains($0) ? $0 : nil } ?? model.selection.first).flatMap { ids.firstIndex(of: $0) }
+        let cursor = extend ? (model.selection.compactMap { ids.firstIndex(of: $0) }.max { abs($0 - (current ?? 0)) < abs($1 - (current ?? 0)) } ?? current) : current
+        let nextIndex = cursor.map { min(max($0 + offset, 0), ids.count - 1) } ?? 0
+        let next = ids[nextIndex]
+        if extend, let anchor, let range = range(from: anchor, to: next) {
+            model.selection = range
+        } else {
+            model.selection = [next]
+            anchor = next
+        }
+        proxy.scrollTo(next)
+    }
+
+    /// Arrow keys always; Gmail-style single keys when enabled. Only reaches here while the list
+    /// has focus, so typing in a text field never triggers them.
+    func handleKey(_ press: KeyPress, proxy: ScrollViewProxy) -> KeyPress.Result {
+        let extend = press.modifiers.contains(.shift)
+        switch press.key {
+        case .downArrow: move(by: 1, extend: extend, proxy: proxy); return .handled
+        case .upArrow: move(by: -1, extend: extend, proxy: proxy); return .handled
+        case .delete, .deleteForward: model.trash(); return .handled
+        default: break
+        }
         guard singleKeyShortcuts, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
         switch press.characters {
-        case "j": move(by: 1)
-        case "k": move(by: -1)
+        case "j": move(by: 1, extend: false, proxy: proxy)
+        case "k": move(by: -1, extend: false, proxy: proxy)
         case "e": model.archive()
         case "#": model.trash()
         case "s": model.toggleFlag()
@@ -77,23 +201,83 @@ extension MessageListView {
         return .handled
     }
 
-    func move(by offset: Int) {
-        let ids = model.messages.compactMap(\.id)
-        guard !ids.isEmpty else { return }
-        let current = model.selectedMessageID.flatMap { ids.firstIndex(of: $0) }
-        let next = current.map { min(max($0 + offset, 0), ids.count - 1) } ?? 0
-        model.selectedMessageID = ids[next]
-    }
-
     func compose(_ kind: ComposeFactory.Kind?) {
         if kind != nil, model.selectedMessage == nil { return }
         Task { if let id = await model.startCompose(kind) { openWindow(id: "compose", value: id) } }
     }
 
-    /// Context-menu actions apply to the row that was right-clicked.
-    func act(on ids: Set<Int64>, _ action: () -> Void) {
-        model.selection = ids
-        action()
+    @ViewBuilder
+    func contextMenu(for message: StoredMessage) -> some View {
+        // Right-clicking a row outside the selection acts on that row alone.
+        let act: (() -> Void) -> Void = { action in
+            if let id = message.id, !model.selection.contains(id) { model.selection = [id] }
+            action()
+        }
+        Button("Reply") { act { compose(.reply) } }
+        Button("Reply All") { act { compose(.replyAll) } }
+        Button("Forward") { act { compose(.forward) } }
+        Divider()
+        Button("Archive") { act { model.archive() } }
+        Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { act { model.trash() } }
+        Divider()
+        Button(message.flagged ? "Unflag" : "Flag") { act { model.toggleFlag() } }
+        Button(message.seen ? "Mark as Unread" : "Mark as Read") { act { model.toggleRead() } }
+    }
+}
+
+struct MessageRow: View {
+    let message: StoredMessage
+    let selected: Bool
+    var ringColor: Color?
+    var tag: (text: String, color: Color)?
+    @State private var hovering = false
+
+    var sender: String { message.fromName.isEmpty ? message.fromAddress : message.fromName }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ZStack(alignment: .topLeading) {
+                Avatar(name: message.fromName, address: message.fromAddress, size: 40, ring: ringColor)
+                if !message.seen {
+                    Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: -12, y: 16)
+                        .accessibilityLabel("Unread")
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(sender).font(.system(size: 14, weight: message.seen ? .medium : .semibold)).lineLimit(1)
+                    Spacer(minLength: 6)
+                    Text(MailDate.short(message.date)).font(.system(size: 12))
+                        .foregroundStyle(message.seen ? Color.secondary : Theme.accent)
+                }
+                HStack(spacing: 5) {
+                    if message.flagged { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(Theme.flag) }
+                    Text(message.subject.isEmpty ? "(no subject)" : message.subject)
+                        .font(.system(size: 13, weight: message.seen ? .regular : .medium)).lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text(message.snippet.isEmpty ? " " : message.snippet)
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if let tag {
+                        Spacer(minLength: 4)
+                        HStack(spacing: 4) {
+                            Circle().fill(tag.color).frame(width: 6, height: 6)
+                            Text(tag.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .layoutPriority(1)
+                    }
+                }
+                if message.listUnsubscribe != nil {
+                    Chip(text: "Newsletter", systemImage: "newspaper").padding(.top, 3)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(selected ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: Theme.rowRadius))
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -103,7 +287,7 @@ struct UndoBar: View {
 
     var body: some View {
         HStack {
-            Text(offer.label)
+            Text(offer.label).lineLimit(1)
             Spacer()
             Button("Undo") { model.undo() }
                 .keyboardShortcut("z", modifiers: .command)
@@ -113,54 +297,9 @@ struct UndoBar: View {
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .padding(10)
         .task(id: offer.id) {
-            // A little longer than the move undo window, after which undo can't cancel the move.
-            try? await Task.sleep(for: .seconds(6))
+            // Longer than the 5 s move window: after it, undo can no longer cancel a move.
+            try? await Task.sleep(for: .seconds(8))
             model.dismissUndo(offer.id)
         }
-    }
-}
-
-struct MessageRow: View {
-    let message: StoredMessage
-    var badge: String? = nil
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle()
-                .fill(message.seen ? Color.clear : Color.accentColor)
-                .frame(width: 8, height: 8)
-                .padding(.top, 5)
-                .accessibilityLabel(message.seen ? "" : "Unread")
-            VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(message.fromName.isEmpty ? message.fromAddress : message.fromName)
-                        .fontWeight(message.seen ? .regular : .semibold)
-                        .lineLimit(1)
-                    Spacer()
-                    if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
-                    Text(Self.dateText(message.date)).font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    Text(message.subject.isEmpty ? "(no subject)" : message.subject).lineLimit(1)
-                    if let badge {
-                        Text(badge).font(.caption2).lineLimit(1).padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(.quaternary, in: .capsule)
-                    }
-                }
-                if !message.snippet.isEmpty {
-                    Text(message.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-            }
-        }
-        .padding(.vertical, 3)
-    }
-
-    static func dateText(_ date: Date?) -> String {
-        guard let date else { return "" }
-        if Calendar.current.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-        if Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) {
-            return date.formatted(.dateTime.day().month(.abbreviated))
-        }
-        return date.formatted(date: .numeric, time: .omitted)
     }
 }

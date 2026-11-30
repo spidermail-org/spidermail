@@ -177,6 +177,23 @@ public actor AccountSyncer {
         return body
     }
 
+    /// Downloads bodies for the newest messages of a folder that do not have one yet, so the
+    /// list can show previews. BODY.PEEK (nothing is marked read); messages over `maxSize`
+    /// bytes are skipped. Returns how many bodies were fetched.
+    @discardableResult
+    public func prefetchBodies(mailbox: String, newest limit: Int = 30, maxSize: Int64 = 1_000_000) async throws -> Int {
+        let candidates = try store.messages(accountID: accountID, mailbox: mailbox, limit: limit)
+            .filter { ($0.size ?? 0) <= maxSize }
+        var fetched = 0
+        for message in candidates {
+            guard let rowID = message.id, try store.body(messageRowID: rowID) == nil else { continue }
+            try Task.checkCancellation()
+            _ = try await body(mailbox: mailbox, uid: message.uid)
+            fetched += 1
+        }
+        return fetched
+    }
+
     /// Parses raw RFC 822 and builds a safe body. Also used to re-render with remote content
     /// allowed ("Load Images") from the stored raw source, without touching the network.
     public static func render(raw: Data, messageRowID: Int64, pipeline: MailHTMLPipeline, allowRemoteContent: Bool) throws -> StoredBody {

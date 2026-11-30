@@ -1,80 +1,35 @@
+import SpiderStore
 import SpiderSync
 import SwiftUI
 
+/// Three floating panes on a soft gradient: sidebar, message list, reader. The title bar is
+/// hidden; the traffic lights sit inside the sidebar pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
-
-    func compose(_ kind: ComposeFactory.Kind?) {
-        Task {
-            if let id = await model.startCompose(kind) { openWindow(id: "compose", value: id) }
-        }
-    }
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
-            SidebarView()
-                .navigationSplitViewColumnWidth(min: 180, ideal: 210)
-        } content: {
-            MessageListView()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 340)
-        } detail: {
-            ReaderView()
+        ZStack {
+            Theme.windowGradient.ignoresSafeArea()
+            HStack(spacing: 10) {
+                if !sidebarCollapsed {
+                    SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
+                        .frame(width: 280)
+                        .card(Theme.sidebarCard)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                MessageListView(sidebarCollapsed: sidebarCollapsed,
+                                expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
+                    .frame(minWidth: 320, idealWidth: 390, maxWidth: 440)
+                    .card()
+                ReaderView()
+                    .frame(minWidth: 420, maxWidth: .infinity)
+            }
+            .padding(10)
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button { compose(nil) } label: { Label("New Message", systemImage: "square.and.pencil") }
-                    .keyboardShortcut("n", modifiers: .command)
-                    .help("New Message (⌘N)")
-                    .disabled(model.accounts.isEmpty)
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                let message = model.selectedMessage
-                let any = !model.selectedMessages.isEmpty
-                Button { compose(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    .keyboardShortcut("r", modifiers: .command)
-                    .help("Reply (⌘R)")
-                    .disabled(message == nil)
-                Button { compose(.replyAll) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
-                    .keyboardShortcut("r", modifiers: [.shift, .command])
-                    .help("Reply All (⇧⌘R)")
-                    .disabled(message == nil)
-                Button { compose(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-                    .keyboardShortcut("f", modifiers: [.shift, .command])
-                    .help("Forward (⇧⌘F)")
-                    .disabled(message == nil)
-                Divider()
-                Button { model.archive() } label: { Label("Archive", systemImage: "archivebox") }
-                    .keyboardShortcut("a", modifiers: [.control, .command])
-                    .help("Archive (⌃⌘A)")
-                    .disabled(!any)
-                Button { model.trash() } label: {
-                    Label(model.inTrashOrJunk ? "Delete Permanently" : "Trash", systemImage: model.inTrashOrJunk ? "trash.slash" : "trash")
-                }
-                .keyboardShortcut(.delete, modifiers: [])
-                .help(model.inTrashOrJunk ? "Delete Permanently (Delete)" : "Move to Trash (Delete)")
-                .disabled(!any)
-                Button { model.toggleFlag() } label: {
-                    Label(message?.flagged == true ? "Unflag" : "Flag", systemImage: message?.flagged == true ? "flag.slash" : "flag")
-                }
-                .keyboardShortcut("l", modifiers: [.shift, .command])
-                .help("Flag (⇧⌘L)")
-                .disabled(!any)
-                Button { model.toggleRead() } label: {
-                    Label(message?.seen == false ? "Mark as Read" : "Mark as Unread",
-                          systemImage: message?.seen == false ? "envelope.open" : "envelope.badge")
-                }
-                .keyboardShortcut("u", modifiers: [.shift, .command])
-                .help("Mark as Read/Unread (⇧⌘U)")
-                .disabled(!any)
-            }
-            ToolbarItem(placement: .status) {
-                if !model.status.isEmpty {
-                    Text(model.status).font(.callout).foregroundStyle(.secondary).fixedSize()
-                }
-            }
-        }
+        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, id in
             guard let id else { return }
             openWindow(id: "compose", value: id)
@@ -113,52 +68,94 @@ struct RootView: View {
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var expanded: Set<String> = []
+    let collapse: () -> Void
 
     var body: some View {
-        @Bindable var model = model
-        List(selection: $model.selectedFolder) {
-            if model.accounts.count > 1 {
-                Label("All Inboxes", systemImage: "tray.2.fill")
-                    .badge(model.unread[.allInboxes] ?? 0)
-                    .tag(FolderRef.allInboxes)
-            }
-            ForEach(model.accounts) { account in
-                Section {
-                    if !model.isConnected(account.id) {
-                        Label("Not connected", systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 4) {
+                    SidebarRow(icon: .symbol("tray.2.fill", Theme.accent), title: "All inboxes",
+                               subtitle: "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s")",
+                               count: model.unread[.allInboxes] ?? 0, countIsUnread: true,
+                               selected: model.selectedFolder == .allInboxes, prominent: true) {
+                        model.selectedFolder = .allInboxes
                     }
-                    ForEach(model.folders(of: account.id), id: \.name) { folder in
-                        let ref = FolderRef.folder(account: account.id, name: folder.name)
-                        Label(folder.name, systemImage: Self.icon(for: folder.role))
-                            .badge(model.unread[ref] ?? 0)
-                            .tag(ref)
+                    SidebarRow(icon: .symbol("flag.fill", Theme.flag), title: "Flagged",
+                               count: model.unread[.flagged] ?? 0, selected: model.selectedFolder == .flagged) {
+                        model.selectedFolder = .flagged
                     }
-                } header: {
-                    Text(account.email)
-                        .contextMenu {
-                            Button("Remove Account…", role: .destructive) { model.accountToRemove = account }
-                        }
+                    Divider().padding(.vertical, 8).padding(.horizontal, 12)
+                    ForEach(model.accounts) { account in accountBlock(account) }
+                    SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {
+                        model.showAddAccount = true
+                    }
+                    if !model.drafts.isEmpty { draftsBlock }
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 44)  // room for the traffic lights
             }
-            if !model.drafts.isEmpty {
-                Section("Drafts on this Mac") {
-                    ForEach(model.drafts) { draft in
-                        Button { openWindow(id: "compose", value: draft.id) } label: {
-                            Label(draft.subject, systemImage: draft.note == nil ? "doc.text" : "exclamationmark.triangle")
-                                .lineLimit(1)
-                        }
-                        .buttonStyle(.plain)
-                        .help((model.accounts.count > 1 ? "\(draft.accountEmail): " : "") + (draft.note ?? "Open draft"))
-                    }
+            Divider()
+            HStack {
+                Button(action: collapse) {
+                    Image(systemName: "chevron.left.2").frame(width: 30, height: 30)
+                        .background(Theme.card, in: .rect(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
                 }
+                .buttonStyle(.plain).help("Hide sidebar")
+                Spacer()
+                Button { compose() } label: {
+                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 36, height: 36).background(Theme.accent, in: .circle)
+                }
+                .buttonStyle(.plain).help("New message (⌘N)").disabled(model.accounts.isEmpty)
+            }
+            .padding(12)
+        }
+    }
+
+    func compose() {
+        Task { if let id = await model.startCompose(nil) { openWindow(id: "compose", value: id) } }
+    }
+
+    @ViewBuilder
+    func accountBlock(_ account: AccountConfig) -> some View {
+        let isOpen = expanded.contains(account.id)
+        let inbox = model.inboxRef(account.id)
+        SidebarRow(icon: .account(account, Theme.accountColor(model.accountIndex(account.id))),
+                   title: model.accountLabel(account.id),
+                   subtitle: model.isConnected(account.id) ? account.email : "\(account.email) · not connected",
+                   count: model.inboxUnread(account.id), countIsUnread: true,
+                   selected: inbox != nil && model.selectedFolder == inbox,
+                   disclosure: isOpen ? .open : .closed,
+                   toggle: { withAnimation(.snappy) { if isOpen { expanded.remove(account.id) } else { expanded.insert(account.id) } } }) {
+            if let inbox { model.selectedFolder = inbox }
+        }
+        .contextMenu {
+            Button("Remove Account…", role: .destructive) { model.accountToRemove = account }
+        }
+        if isOpen {
+            ForEach(model.folders(of: account.id).filter { $0.role != "inbox" }, id: \.name) { folder in
+                let ref = FolderRef.folder(account: account.id, name: folder.name)
+                SidebarRow(icon: .symbol(Self.icon(for: folder.role), .secondary), title: folder.name,
+                           count: model.unread[ref] ?? 0, countIsUnread: true, selected: model.selectedFolder == ref, compact: true) {
+                    model.selectedFolder = ref
+                }
+                .padding(.leading, 28)
             }
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) {
-            Button { model.showAddAccount = true } label: { Label("Add Account…", systemImage: "plus") }
-                .buttonStyle(.borderless)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    var draftsBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Drafts on this Mac").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 12)
+            ForEach(model.drafts) { draft in
+                SidebarRow(icon: .symbol(draft.note == nil ? "doc.text" : "exclamationmark.triangle", .secondary),
+                           title: draft.subject, selected: false, compact: true) {
+                    openWindow(id: "compose", value: draft.id)
+                }
+                .help((model.accounts.count > 1 ? "\(draft.accountEmail): " : "") + (draft.note ?? "Open draft"))
+            }
         }
     }
 
@@ -173,6 +170,91 @@ struct SidebarView: View {
         case "flagged": "flag"
         case "all": "tray.2"
         default: "folder"
+        }
+    }
+}
+
+struct SidebarRow: View {
+    enum Icon {
+        case symbol(String, Color)
+        case account(AccountConfig, Color)
+        case addAccount
+    }
+    enum Disclosure { case open, closed }
+
+    let icon: Icon
+    let title: String
+    var titleColor: Color = .primary
+    var subtitle: String?
+    var count = 0
+    var countIsUnread = false
+    let selected: Bool
+    var prominent = false
+    var compact = false
+    var disclosure: Disclosure?
+    var toggle: (() -> Void)?
+    let action: () -> Void
+    @State private var hovering = false
+
+    init(icon: Icon, title: String, titleColor: Color = .primary, subtitle: String? = nil, count: Int = 0,
+         countIsUnread: Bool = false, selected: Bool, prominent: Bool = false, compact: Bool = false,
+         disclosure: Disclosure? = nil, toggle: (() -> Void)? = nil, action: @escaping () -> Void) {
+        self.icon = icon; self.title = title; self.titleColor = titleColor; self.subtitle = subtitle; self.count = count
+        self.countIsUnread = countIsUnread; self.selected = selected; self.prominent = prominent; self.compact = compact
+        self.disclosure = disclosure; self.toggle = toggle; self.action = action
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            iconView.frame(width: compact ? 20 : 36)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: compact ? 13 : 14, weight: prominent ? .semibold : .medium))
+                    .foregroundStyle(titleColor).lineLimit(1)
+                if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 4)
+            if count > 0 {
+                Text("\(count)").font(.system(size: 13, weight: countIsUnread ? .semibold : .regular))
+                    .foregroundStyle(countIsUnread ? Theme.accent : .secondary)
+                    .monospacedDigit()
+            }
+            if let disclosure {
+                Button { toggle?() } label: {
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(disclosure == .open ? 90 : 0))
+                        .frame(width: 18, height: 18).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(disclosure == .open ? "Hide folders" : "Show folders")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, compact ? 5 : (subtitle == nil ? 9 : 7))
+        .background(selected ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: Theme.rowRadius))
+        .contentShape(.rect)
+        .onTapGesture(perform: action)
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    var iconView: some View {
+        switch icon {
+        case .symbol(let name, let color):
+            Image(systemName: name).font(.system(size: compact ? 13 : 17)).foregroundStyle(color)
+        case .account(let account, let color):
+            ZStack {
+                Circle().fill(color)
+                Text(String((account.displayName == account.email ? account.email : account.displayName).prefix(1)).uppercased())
+                    .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            }
+            .frame(width: 34, height: 34)
+        case .addAccount:
+            Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .overlay(Circle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(.secondary))
         }
     }
 }

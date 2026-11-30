@@ -7,6 +7,8 @@ import SpiderSync
 /// A place in the sidebar: every account's inbox merged, or one folder of one account.
 enum FolderRef: Hashable {
     case allInboxes
+    /// Flagged messages in any folder of any account.
+    case flagged
     case folder(account: String, name: String)
 
     var accountID: String? { if case .folder(let a, _) = self { a } else { nil } }
@@ -88,7 +90,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         do {
-            try prepareStore()
+            try await prepareStore()
         } catch {
             report(error)
             return
@@ -114,7 +116,7 @@ final class AppModel {
 
     private func connectSaved(_ config: AccountConfig) async {
         do {
-            guard let credential = try storedCredential(for: config) else {
+            guard let credential = try await storedCredential(for: config) else {
                 debugLog("start: no stored credential for \(config.email)")
                 lastError = "\(config.email): sign in again (no saved password or token)."
                 return
@@ -128,15 +130,15 @@ final class AppModel {
 
     /// The password, or OAuth tokens wrapped in a provider that refreshes them and writes each
     /// rotated refresh token back to the Keychain.
-    private func storedCredential(for config: AccountConfig) throws -> MailCredential? {
+    private func storedCredential(for config: AccountConfig) async throws -> MailCredential? {
         if config.usesMicrosoft {
-            guard let data = try Keychain.read(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount),
+            guard let data = try await Keychain.readAsync(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount),
                   let tokens = try? JSONDecoder().decode(OAuthTokens.self, from: data),
                   let clientID = ProviderPresets.microsoftClientID
             else { return nil }
             return .oauth(tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount))
         }
-        guard let pw = try Keychain.read(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
+        guard let pw = try await Keychain.readAsync(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
               let password = String(data: pw, encoding: .utf8)
         else { return nil }
         return .password(password)
@@ -155,11 +157,11 @@ final class AppModel {
 
     /// Verifies the login first; only then stores the password and settings.
     func addAccount(_ config: AccountConfig, password: String) async throws {
-        try prepareStore()
+        try await prepareStore()
         status = "Signing in to \(config.imap.host)..."
         let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
         await probe.disconnect()
-        try Keychain.write(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
+        try await Keychain.writeAsync(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
         try register(config)
         try await connect(config, credential: .password(password))
     }
@@ -172,7 +174,7 @@ final class AppModel {
         guard let clientID = ProviderPresets.microsoftClientID else {
             throw OAuthError("Microsoft sign-in is not set up in this build (no app registration ID).")
         }
-        try prepareStore()
+        try await prepareStore()
         let provider = OAuthProvider.microsoft(clientID: clientID)
         let pkce = PKCE()
         let state = PKCE.randomVerifier()
@@ -193,7 +195,7 @@ final class AppModel {
         let tokenSource = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
         let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(tokenSource))
         await probe.disconnect()
-        try Keychain.write(try JSONEncoder().encode(tokens), service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
+        try await Keychain.writeAsync(try JSONEncoder().encode(tokens), service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
         try register(config)
         try await connect(config, credential: .oauth(tokenSource))
     }
@@ -208,15 +210,16 @@ final class AppModel {
     }
 
     /// Opens the shared encrypted store and the network ledger (once).
-    private func prepareStore() throws {
+    private func prepareStore() async throws {
         guard store == nil else { return }
         let key: Data
-        if let existing = try Keychain.read(service: AccountConfig.storeKeyService, account: "default") {
+        if let existing = try await Keychain.readAsync(service: AccountConfig.storeKeyService, account: "default") {
             key = existing
         } else {
             key = .randomStoreKey()
-            try Keychain.write(key, service: AccountConfig.storeKeyService, account: "default")
+            try await Keychain.writeAsync(key, service: AccountConfig.storeKeyService, account: "default")
         }
+        guard store == nil else { return }  // another caller finished first while we waited
         let store = try MailStore(path: AppPaths.storeFile.path, key: key)
         self.store = store
         let ledger = NetworkLedger(store: store)
@@ -225,7 +228,7 @@ final class AppModel {
     }
 
     private func connect(_ config: AccountConfig, credential: MailCredential) async throws {
-        try prepareStore()
+        try await prepareStore()
         guard let store, let ledger else { return }
         if let old = runtimes.removeValue(forKey: config.id) {  // re-adding an account: replace its connection
             old.inboxTask?.cancel()
@@ -274,8 +277,8 @@ final class AppModel {
         }
         do {
             try store?.deleteAccountData(accountID: config.id)
-            Keychain.delete(service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
-            Keychain.delete(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
+            await Keychain.deleteAsync(service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
+            await Keychain.deleteAsync(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
             let remaining = AccountRegistry.load().filter { $0.id != config.id }
             try AccountRegistry.save(remaining)
             accounts = remaining
@@ -306,7 +309,55 @@ final class AppModel {
 
     private func updateAllInboxesUnread() {
         unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
+        unread[.flagged] = (try? store?.flaggedCount()) ?? 0  // shown as a count, not "unread"
     }
+
+    /// Unread messages in one account's inbox (the sidebar's account rows).
+    func inboxUnread(_ accountID: String) -> Int {
+        runtimes[accountID]?.inboxName.flatMap { unread[.folder(account: accountID, name: $0)] } ?? 0
+    }
+
+    func inboxRef(_ accountID: String) -> FolderRef? {
+        runtimes[accountID]?.inboxName.map { .folder(account: accountID, name: $0) }
+    }
+
+    /// Position of an account, for its colour.
+    func accountIndex(_ accountID: String) -> Int { accounts.firstIndex { $0.id == accountID } ?? 0 }
+    /// Short name for an account: its display name if set; else its domain ("Northwind") when no
+    /// other account shares that domain; else the name before the "@" ("Alice").
+    func accountLabel(_ accountID: String) -> String {
+        guard let c = config(accountID) else { return accountID }
+        if c.displayName != c.email, !c.displayName.isEmpty { return c.displayName }
+        let parts = c.email.split(separator: "@")
+        let local = String(parts.first ?? "")
+        let domain = parts.count > 1 ? String(parts[1].split(separator: ".").first ?? "") : ""
+        let shared = accounts.filter { $0.email.split(separator: "@").last == parts.last }.count > 1
+        return (domain.isEmpty || shared ? local : domain).capitalized
+    }
+
+    // MARK: Quick reply
+
+    /// Sends a reply typed in the reader's reply bar, from `accountID` (default: the account that
+    /// received the message). Goes through the normal queue, so Undo Send works.
+    func quickReply(_ text: String, from accountID: String? = nil) async -> Bool {
+        guard let message = selectedMessage, let account = config(accountID ?? message.accountID),
+              let syncer = syncer(account.id), let receiving = self.syncer(message.accountID) else { return false }
+        do {
+            let original = try await receiving.body(mailbox: message.mailbox, uid: message.uid)
+            var reply = try ComposeFactory.make(.reply, original: original.raw, me: account.address)
+            reply.text = text + reply.text
+            let ticket = try await syncer.queueSend(reply, fromDraft: nil)
+            undoOffer = UndoOffer(label: "Sending reply to \(message.fromName.isEmpty ? message.fromAddress : message.fromName)",
+                                  target: .send(ticket, accountID: account.id))
+            scheduleSendFlush(account.id, after: AccountSyncer.defaultUndoSendDelay + 0.5)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    func canSend(from accountID: String) -> Bool { config(accountID)?.smtp != nil }
 
     static func folderOrder(_ f: StoredFolder) -> (Int, String) {
         let roles = ["inbox", "flagged", "drafts", "sent", "archive", "all", "junk", "trash"]
@@ -315,7 +366,8 @@ final class AppModel {
 
     func title(of ref: FolderRef?) -> String {
         switch ref {
-        case .allInboxes: "All Inboxes"
+        case .allInboxes: "All inboxes"
+        case .flagged: "Flagged"
         case .folder(let account, let name): accounts.count > 1 ? "\(name) – \(config(account)?.email ?? account)" : name
         case nil: "Spider Mail"
         }
@@ -343,6 +395,8 @@ final class AppModel {
                 unread[.folder(account: account, name: inbox)] = (try? store.unreadCount(accountID: account, mailbox: inbox)) ?? 0
             }
             updateAllInboxesUnread()
+        case .flagged:
+            messages = (try? store.flaggedMessages()) ?? []
         case .folder(let account, let name):
             messages = (try? store.messages(accountID: account, mailbox: name, limit: 500)) ?? []
             unread[.folder(account: account, name: name)] = (try? store.unreadCount(accountID: account, mailbox: name)) ?? 0
@@ -364,8 +418,12 @@ final class AppModel {
                     guard let self, let store = self.store else { return }
                     self.unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
                     self.updateAllInboxesUnread()
-                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.isSearching {
+                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.selectedFolder == .flagged || self.isSearching {
                         self.reloadMessages()
+                    }
+                    // Previews for the newest mail, in the background.
+                    Task { [weak self] in
+                        if (try? await syncer.prefetchBodies(mailbox: inbox)) ?? 0 > 0 { self?.reloadMessages() }
                     }
                     if report.added > 0 { self.status = "\(report.added) new for \(runtime.config.email)" }
                 }

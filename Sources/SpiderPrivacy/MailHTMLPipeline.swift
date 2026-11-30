@@ -231,6 +231,10 @@ public struct MailHTMLPipeline: Sendable {
     public static func plainText(fromHTML html: String) throws -> String {
         let doc = try SwiftSoup.parse(html)
         try doc.select("script, style, head, title").remove()
+        // Block boundaries become spaces, so "<p>Notebooks</p><a>Shop</a>" reads "Notebooks Shop".
+        for block in try doc.select("p, div, br, li, tr, td, th, h1, h2, h3, h4, h5, h6, blockquote, section, article, header, footer, table").array() {
+            try block.appendText(" ")
+        }
         return try doc.text()
     }
 

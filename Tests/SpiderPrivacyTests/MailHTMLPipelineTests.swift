@@ -137,6 +137,11 @@ import Testing
         #expect(r.html.contains("mailto:x@y.example"))
     }
 
+    @Test func plainTextSeparatesBlocks() throws {
+        let text = try MailHTMLPipeline.plainText(fromHTML: "<p>Notebooks</p><img src=x><a href=y>Shop</a><div>Line<br>break</div><style>p{}</style>")
+        #expect(text == "Notebooks Shop Line break")
+    }
+
     // MARK: Performance
 
     @Test func largeNewsletterIsFastEnough() throws {

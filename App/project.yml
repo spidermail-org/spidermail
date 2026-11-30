@@ -14,13 +14,16 @@ settings:
     SWIFT_VERSION: "6.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    CODE_SIGN_IDENTITY: "-"          # sign to run locally; real signing comes with notarisation (M5)
-    CODE_SIGN_STYLE: Manual
     ENABLE_HARDENED_RUNTIME: YES
 targets:
   SpiderMail:
     type: application
     platform: macOS
+    # Signing comes from App/Signing.xcconfig (gitignored; copy Signing.example.xcconfig).
+    # A stable identity keeps Keychain access across rebuilds; ad-hoc signing re-prompts every build.
+    configFiles:
+      Debug: Signing.xcconfig
+      Release: Signing.xcconfig
     sources: [SpiderMail]
     settings:
       base:

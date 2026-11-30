@@ -271,6 +271,19 @@ actor FakeIMAPSession: IMAPSession {
         #expect(loaded.html?.contains("list-manage") == false)
     }
 
+    @Test func prefetchFillsPreviewsForNewestWithoutMarkingRead() async throws {
+        for i in 1...5 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        #expect(try await s.prefetchBodies(mailbox: "INBOX", newest: 3) == 3)
+        let rows = try store.messages(accountID: "acct", mailbox: "INBOX")
+        #expect(rows.prefix(3).allSatisfy { $0.snippet.hasPrefix("Body of") })
+        #expect(rows.suffix(2).allSatisfy { $0.snippet.isEmpty })
+        #expect(rows.allSatisfy { !$0.seen })
+        #expect(try await s.prefetchBodies(mailbox: "INBOX", newest: 3) == 0)  // already there
+    }
+
     @Test func deletingMessageDropsItsBody() async throws {
         let uid = await server.deliver("Short-lived")
         let s = syncer()

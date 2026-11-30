@@ -18,6 +18,18 @@ extension MailStore {
         }
     }
 
+    /// Flagged messages in every folder of every account, newest first (the Flagged mailbox).
+    public func flaggedMessages(limit: Int = 500) throws -> [StoredMessage] {
+        try dbQueue.read { db in
+            try StoredMessage.filter(Column("flagged") == true && Column("hiddenByChange") == nil)
+                .order(Column("date").desc).limit(limit).fetchAll(db)
+        }
+    }
+
+    public func flaggedCount() throws -> Int {
+        try dbQueue.read { db in try StoredMessage.filter(Column("flagged") == true && Column("hiddenByChange") == nil).fetchCount(db) }
+    }
+
     /// Removes everything stored for one account: messages and bodies, folders, queued changes,
     /// queued sends, drafts and its network ledger entries. Nothing on the server is touched.
     public func deleteAccountData(accountID: String) throws {

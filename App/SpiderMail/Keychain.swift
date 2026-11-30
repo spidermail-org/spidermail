@@ -41,6 +41,20 @@ enum Keychain {
         guard add == errSecSuccess else { throw Failure.status(add) }
     }
 
+    // Async versions run off the main thread: a Keychain call can block on a system prompt,
+    // and on the main thread that freezes the whole app until the prompt is answered.
+    static func readAsync(service: String, account: String) async throws -> Data? {
+        try await Task.detached { try read(service: service, account: account) }.value
+    }
+
+    static func writeAsync(_ data: Data, service: String, account: String) async throws {
+        try await Task.detached { try write(data, service: service, account: account) }.value
+    }
+
+    static func deleteAsync(service: String, account: String) async {
+        await Task.detached { delete(service: service, account: account) }.value
+    }
+
     static func delete(service: String, account: String) {
         SecItemDelete([
             kSecClass: kSecClassGenericPassword,
