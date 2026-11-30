@@ -1,4 +1,4 @@
-# Local test mail server for development. Accepts any login; user alice@spider.test / alice is preconfigured.
+# Local test mail server for development. Users alice@spider.test / alice and bob@spider.test / bob are preconfigured.
 # IMAP 3143 (plain), IMAPS 3993, SMTP 3025 (plain), SMTPS 3465. Data lives in memory only.
 services:
   greenmail:
@@ -7,7 +7,7 @@ services:
       GREENMAIL_OPTS: >-
         -Dgreenmail.setup.test.all
         -Dgreenmail.hostname=0.0.0.0
-        -Dgreenmail.users=alice:alice@spider.test
+        -Dgreenmail.users=alice:alice@spider.test,bob:bob@spider.test
         -Dgreenmail.users.login=email
         -Dgreenmail.verbose
     ports:

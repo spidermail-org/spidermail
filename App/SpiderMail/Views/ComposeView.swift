@@ -34,6 +34,9 @@ struct ComposeView: View {
                     .background(.yellow.opacity(0.15))
             }
             Form {
+                if let from = model.sendingAccountEmail(draftID: draftID) {
+                    LabeledContent("From:", value: from)
+                }
                 TextField("To:", text: $to)
                 TextField("Cc:", text: $cc)
                 if showBcc { TextField("Bcc:", text: $bcc) }
@@ -80,8 +83,8 @@ struct ComposeView: View {
                     .help("Discard draft")
                 Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane.fill") }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .help(model.canSend ? "Send (⌘↩)" : "Add an outgoing (SMTP) server to send")
-                    .disabled(sending || !model.canSend || MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty)
+                    .help(model.canSend(draftID: draftID) ? "Send (⌘↩)" : "Add an outgoing (SMTP) server to send")
+                    .disabled(sending || !model.canSend(draftID: draftID) || MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty)
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in

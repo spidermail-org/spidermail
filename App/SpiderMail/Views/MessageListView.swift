@@ -11,7 +11,7 @@ struct MessageListView: View {
     var body: some View {
         @Bindable var model = model
         List(model.messages, id: \.id, selection: $model.selection) { message in
-            MessageRow(message: message, showFolder: model.isSearching)
+            MessageRow(message: message, badge: badge(for: message))
         }
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Search all folders")
         .searchFocused($searchFocused)
@@ -41,11 +41,19 @@ struct MessageListView: View {
                 ContentUnavailableView("No Messages", systemImage: "tray")
             }
         }
-        .navigationTitle(model.isSearching ? "Search" : (model.selectedFolder ?? "Spider Mail"))
+        .navigationTitle(model.isSearching ? "Search" : model.title(of: model.selectedFolder))
     }
 }
 
 extension MessageListView {
+    /// Where a row comes from, when the list mixes folders or accounts.
+    func badge(for message: StoredMessage) -> String? {
+        let multi = model.accounts.count > 1
+        if model.isSearching { return multi ? "\(message.accountID) · \(message.mailbox)" : message.mailbox }
+        if model.selectedFolder == .allInboxes { return message.accountID }
+        return nil
+    }
+
     /// Gmail-style single keys. Only reaches here while the list has focus, so typing in a
     /// text field never triggers them; modified keys (⌘, ⌃, ⌥) are left to the menus.
     func handleKey(_ press: KeyPress) -> KeyPress.Result {
@@ -114,7 +122,7 @@ struct UndoBar: View {
 
 struct MessageRow: View {
     let message: StoredMessage
-    var showFolder = false
+    var badge: String? = nil
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -134,8 +142,8 @@ struct MessageRow: View {
                 }
                 HStack(spacing: 6) {
                     Text(message.subject.isEmpty ? "(no subject)" : message.subject).lineLimit(1)
-                    if showFolder {
-                        Text(message.mailbox).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
+                    if let badge {
+                        Text(badge).font(.caption2).lineLimit(1).padding(.horizontal, 5).padding(.vertical, 1)
                             .background(.quaternary, in: .capsule)
                     }
                 }

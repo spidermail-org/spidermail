@@ -65,6 +65,11 @@ struct AddAccountView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .toolbar {
+            if !model.accounts.isEmpty {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { model.showAddAccount = false }
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
                 Button(working ? "Signing in..." : "Sign In") { Task { await signIn() } }
                     .disabled(working || email.isEmpty || password.isEmpty || host.isEmpty || Int(port) == nil)

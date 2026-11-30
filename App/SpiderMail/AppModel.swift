@@ -4,22 +4,52 @@ import SpiderPrivacy
 import SpiderStore
 import SpiderSync
 
-/// App state. The encrypted store is the only source for what views show; sync writes to it
-/// and the model re-reads after each sync. User actions go through the syncer's outbox:
-/// applied locally at once, sent to the server in the background, undoable.
+/// A place in the sidebar: every account's inbox merged, or one folder of one account.
+enum FolderRef: Hashable {
+    case allInboxes
+    case folder(account: String, name: String)
+
+    var accountID: String? { if case .folder(let a, _) = self { a } else { nil } }
+    var name: String? { if case .folder(_, let n) = self { n } else { nil } }
+}
+
+/// One connected account: its IMAP session, sync engine, folders and inbox push watch.
+@MainActor
+final class AccountRuntime {
+    let config: AccountConfig
+    let session: SwiftMailIMAPSession
+    let syncer: AccountSyncer
+    var folders: [StoredFolder] = []
+    var inboxName: String? { folders.first { $0.role == "inbox" }?.name }
+    var inboxTask: Task<Void, Never>?
+
+    init(config: AccountConfig, session: SwiftMailIMAPSession, syncer: AccountSyncer) {
+        self.config = config
+        self.session = session
+        self.syncer = syncer
+    }
+
+    func role(of folder: String) -> String? { folders.first { $0.name == folder }?.role }
+}
+
+/// App state for any number of accounts. The encrypted store (shared, keyed by account) is
+/// the only source for what views show; each account's syncer writes to it. User actions go
+/// through that account's outbox: applied locally at once, sent in the background, undoable.
 @MainActor @Observable
 final class AppModel {
-    private(set) var account: AccountConfig?
-    private(set) var folders: [StoredFolder] = []
-    private(set) var unread: [String: Int] = [:]
+    private(set) var accounts: [AccountConfig] = []
+    private var runtimes: [String: AccountRuntime] = [:]
+    private(set) var unread: [FolderRef: Int] = [:]
     private(set) var messages: [StoredMessage] = []
     private(set) var body: StoredBody?
     private(set) var inlineImages: [String: InlineImage] = [:]
     private(set) var status = ""
     private(set) var lastError: String?
     var showAddAccount = false
+    /// Set by the sidebar to ask for confirmation before removing an account.
+    var accountToRemove: AccountConfig?
 
-    var selectedFolder: String? {
+    var selectedFolder: FolderRef? {
         didSet { guard selectedFolder != oldValue else { return }; folderChanged() }
     }
     /// Selected message rows. The reader shows a message only when exactly one is selected.
@@ -40,42 +70,59 @@ final class AppModel {
 
     private var store: MailStore?
     private(set) var ledger: NetworkLedger?
-    private var session: SwiftMailIMAPSession?
-    private var syncer: AccountSyncer?
     private var pushTask: Task<Void, Never>?
-    private var inboxTask: Task<Void, Never>?
-    private var inboxName: String?
     private var bodyTask: Task<Void, Never>?
+
+    func folders(of accountID: String) -> [StoredFolder] { runtimes[accountID]?.folders ?? [] }
+    func isConnected(_ accountID: String) -> Bool { runtimes[accountID] != nil }
+    private func syncer(_ accountID: String) -> AccountSyncer? { runtimes[accountID]?.syncer }
+    private func config(_ accountID: String) -> AccountConfig? { accounts.first { $0.id == accountID } }
 
     // MARK: Startup and accounts
 
     private var started = false
 
-    /// Runs once per launch (the app delegate calls it).
+    /// Runs once per launch (the app delegate calls it). Accounts connect in parallel; one that
+    /// fails (offline server, expired sign-in) does not hold up the others.
     func start() async {
         guard !started else { return }
         started = true
-        #if DEBUG
-        if let dev = DevAccount.fromEnvironment(), AccountRegistry.load().first != dev.config {
-            try? await addAccount(dev.config, password: dev.password)
+        do {
+            try prepareStore()
+        } catch {
+            report(error)
             return
         }
+        #if DEBUG
+        for dev in DevAccount.allFromEnvironment() where AccountRegistry.load().first(where: { $0.id == dev.config.id }) != dev.config {
+            try? await addAccount(dev.config, password: dev.password)
+        }
         #endif
-        guard let config = AccountRegistry.load().first else {
-            debugLog("start: no saved account, showing sign-in")
+        accounts = AccountRegistry.load()
+        guard !accounts.isEmpty else {
+            debugLog("start: no saved accounts, showing sign-in")
             showAddAccount = true
             return
         }
+        await withTaskGroup(of: Void.self) { group in
+            for config in accounts where runtimes[config.id] == nil {
+                group.addTask { await self.connectSaved(config) }
+            }
+        }
+        reloadDrafts()
+    }
+
+    private func connectSaved(_ config: AccountConfig) async {
         do {
             guard let credential = try storedCredential(for: config) else {
-                debugLog("start: no stored credential for \(config.auth?.rawValue ?? "password") account, showing sign-in")
-                showAddAccount = true
+                debugLog("start: no stored credential for \(config.email)")
+                lastError = "\(config.email): sign in again (no saved password or token)."
                 return
             }
-            debugLog("start: connecting \(config.imap.host):\(config.imap.port)")
+            debugLog("start: connecting \(config.email) at \(config.imap.host):\(config.imap.port)")
             try await connect(config, credential: credential)
         } catch {
-            report(error)
+            report(error, account: config.email)
         }
     }
 
@@ -108,12 +155,12 @@ final class AppModel {
 
     /// Verifies the login first; only then stores the password and settings.
     func addAccount(_ config: AccountConfig, password: String) async throws {
+        try prepareStore()
         status = "Signing in to \(config.imap.host)..."
         let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
         await probe.disconnect()
         try Keychain.write(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
-        try AccountRegistry.save([config])
-        showAddAccount = false
+        try register(config)
         try await connect(config, credential: .password(password))
     }
 
@@ -125,7 +172,7 @@ final class AppModel {
         guard let clientID = ProviderPresets.microsoftClientID else {
             throw OAuthError("Microsoft sign-in is not set up in this build (no app registration ID).")
         }
-        prepareLedger()
+        try prepareStore()
         let provider = OAuthProvider.microsoft(clientID: clientID)
         let pkce = PKCE()
         let state = PKCE.randomVerifier()
@@ -143,80 +190,122 @@ final class AppModel {
         let servers = ProviderPresets.microsoft(for: email)
         let config = AccountConfig(email: email, displayName: email, imap: servers.imap, smtp: servers.smtp,
                                    username: email, auth: .microsoft)
-        let provider_ = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
-        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(provider_))
+        let tokenSource = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
+        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(tokenSource))
         await probe.disconnect()
         try Keychain.write(try JSONEncoder().encode(tokens), service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
-        try AccountRegistry.save([config])
-        showAddAccount = false
-        try await connect(config, credential: .oauth(provider_))
+        try register(config)
+        try await connect(config, credential: .oauth(tokenSource))
     }
 
-    /// The ledger needs the store; sign-in can happen before an account is connected.
-    private func prepareLedger() {
-        guard ledger == nil, let store = store ?? (try? openStore()) else { return }
+    /// Adds or replaces (same address) an account in the saved list.
+    private func register(_ config: AccountConfig) throws {
+        var saved = AccountRegistry.load().filter { $0.id != config.id }
+        saved.append(config)
+        try AccountRegistry.save(saved)
+        accounts = saved
+        showAddAccount = false
+    }
+
+    /// Opens the shared encrypted store and the network ledger (once).
+    private func prepareStore() throws {
+        guard store == nil else { return }
+        let key: Data
+        if let existing = try Keychain.read(service: AccountConfig.storeKeyService, account: "default") {
+            key = existing
+        } else {
+            key = .randomStoreKey()
+            try Keychain.write(key, service: AccountConfig.storeKeyService, account: "default")
+        }
+        let store = try MailStore(path: AppPaths.storeFile.path, key: key)
         self.store = store
-        ledger = NetworkLedger(store: store)
+        let ledger = NetworkLedger(store: store)
+        self.ledger = ledger
         BrowserHandoff.ledger = ledger
     }
 
     private func connect(_ config: AccountConfig, credential: MailCredential) async throws {
-        account = config
-        let store = try store ?? openStore()
-        self.store = store
-        let ledger = ledger ?? NetworkLedger(store: store)
-        self.ledger = ledger
-        BrowserHandoff.ledger = ledger
-        BrowserHandoff.accountID = config.id
-        status = "Connecting..."
+        try prepareStore()
+        guard let store, let ledger else { return }
+        if let old = runtimes.removeValue(forKey: config.id) {  // re-adding an account: replace its connection
+            old.inboxTask?.cancel()
+            await old.session.disconnect()
+        }
+        status = "Connecting \(config.email)..."
         let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, credential: credential,
                                                              ledger: ledger, accountID: config.id)
-        self.session = session
         let smtp = config.smtp.map {
             SwiftMailSMTPTransport(endpoint: $0, username: config.username, credential: credential, ledger: ledger, accountID: config.id)
         }
         let syncer = AccountSyncer(accountID: config.id, store: store, session: session,
                                    smtp: smtp, saveSentCopy: !config.serverSavesSentCopy)
-        self.syncer = syncer
-        debugLog("connected; loading folders")
-        status = "Loading folders..."
+        let runtime = AccountRuntime(config: config, session: session, syncer: syncer)
+        runtimes[config.id] = runtime
+        debugLog("connected \(config.email); loading folders")
         try await syncer.syncFolderList()
-        reloadFolders()
-        inboxName = folders.first { $0.role == "inbox" }?.name
-        startInboxWatch()
-        selectedFolder = inboxName ?? folders.first?.name
-        scheduleFlush(after: 0)  // send anything left queued from a previous run
+        reloadFolders(of: config.id)
+        startInboxWatch(runtime)
+        if selectedFolder == nil {
+            selectedFolder = accounts.count > 1 ? .allInboxes : runtime.inboxName.map { .folder(account: config.id, name: $0) }
+        } else if selectedFolder == .allInboxes {
+            reloadMessages()
+        }
+        scheduleFlush(config.id, after: 0)  // send anything left queued from a previous run
         // A send interrupted by a crash may have gone out: never resend it, hand it back.
         let interrupted = try await syncer.recoverInterruptedSends()
         if !interrupted.isEmpty {
             lastError = interrupted.map { "\"\($0.subject)\": \($0.note)" }.joined(separator: "\n\n")
         }
         reloadDrafts()
-        scheduleSendFlush(after: 0)
+        scheduleSendFlush(config.id, after: 0)
+        status = ""
     }
 
-    private func openStore() throws -> MailStore {
-        let account = "default"
-        let key: Data
-        if let existing = try Keychain.read(service: AccountConfig.storeKeyService, account: account) {
-            key = existing
-        } else {
-            key = .randomStoreKey()
-            try Keychain.write(key, service: AccountConfig.storeKeyService, account: account)
+    /// Stops syncing an account and deletes everything stored for it on this Mac: mail, drafts,
+    /// queued changes, ledger entries and its Keychain items. Nothing on the server changes.
+    func removeAccount(_ config: AccountConfig) async {
+        if let runtime = runtimes.removeValue(forKey: config.id) {
+            runtime.inboxTask?.cancel()
+            await runtime.session.disconnect()
         }
-        return try MailStore(path: AppPaths.storeFile.path, key: key)
+        if selectedFolder?.accountID == config.id || (selectedFolder == .allInboxes && accounts.count <= 2) {
+            pushTask?.cancel()
+            selectedFolder = nil
+        }
+        do {
+            try store?.deleteAccountData(accountID: config.id)
+            Keychain.delete(service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
+            Keychain.delete(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
+            let remaining = AccountRegistry.load().filter { $0.id != config.id }
+            try AccountRegistry.save(remaining)
+            accounts = remaining
+        } catch {
+            report(error)
+        }
+        unread = unread.filter { $0.key.accountID != config.id }
+        reloadDrafts()
+        if let first = accounts.first, selectedFolder == nil {
+            selectedFolder = accounts.count > 1 ? .allInboxes : folders(of: first.id).first { $0.role == "inbox" }.map { .folder(account: first.id, name: $0.name) }
+        }
+        if accounts.isEmpty { messages = []; showAddAccount = true }
+        status = "Removed \(config.email) from this Mac"
     }
 
     // MARK: Folders and messages
 
-    private func reloadFolders() {
-        guard let store, let account else { return }
-        folders = ((try? store.folders(accountID: account.id)) ?? [])
+    private func reloadFolders(of accountID: String) {
+        guard let store, let runtime = runtimes[accountID] else { return }
+        runtime.folders = ((try? store.folders(accountID: accountID)) ?? [])
             .filter(\.selectable)
             .sorted { Self.folderOrder($0) < Self.folderOrder($1) }
-        unread = Dictionary(uniqueKeysWithValues: folders.map {
-            ($0.name, (try? store.unreadCount(accountID: account.id, mailbox: $0.name)) ?? 0)
-        })
+        for folder in runtime.folders {
+            unread[.folder(account: accountID, name: folder.name)] = (try? store.unreadCount(accountID: accountID, mailbox: folder.name)) ?? 0
+        }
+        updateAllInboxesUnread()
+    }
+
+    private func updateAllInboxesUnread() {
+        unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
     }
 
     static func folderOrder(_ f: StoredFolder) -> (Int, String) {
@@ -224,41 +313,64 @@ final class AppModel {
         return (f.role.flatMap { roles.firstIndex(of: $0) } ?? roles.count, f.name.lowercased())
     }
 
+    func title(of ref: FolderRef?) -> String {
+        switch ref {
+        case .allInboxes: "All Inboxes"
+        case .folder(let account, let name): accounts.count > 1 ? "\(name) – \(config(account)?.email ?? account)" : name
+        case nil: "Spider Mail"
+        }
+    }
+
     // MARK: Search
 
-    /// Full-text search over everything stored locally for this account (all folders).
+    /// Full-text search over everything stored locally, every account and folder.
     var searchText = "" {
         didSet { guard searchText != oldValue else { return }; selection = []; reloadMessages() }
     }
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func reloadMessages() {
-        guard let store, let account else { messages = []; return }
+        guard let store else { messages = []; return }
         if isSearching {
-            messages = (try? store.search(searchText, accountID: account.id, limit: 300)) ?? []
+            messages = (try? store.search(searchText, limit: 300)) ?? []
             return
         }
-        guard let folder = selectedFolder else { messages = []; return }
-        messages = (try? store.messages(accountID: account.id, mailbox: folder, limit: 500)) ?? []
-        unread[folder] = (try? store.unreadCount(accountID: account.id, mailbox: folder)) ?? 0
+        switch selectedFolder {
+        case .allInboxes:
+            let inboxes = runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
+            messages = (try? store.messages(inFolders: inboxes, limit: 500)) ?? []
+            for (account, inbox) in inboxes {
+                unread[.folder(account: account, name: inbox)] = (try? store.unreadCount(accountID: account, mailbox: inbox)) ?? 0
+            }
+            updateAllInboxesUnread()
+        case .folder(let account, let name):
+            messages = (try? store.messages(accountID: account, mailbox: name, limit: 500)) ?? []
+            unread[.folder(account: account, name: name)] = (try? store.unreadCount(accountID: account, mailbox: name)) ?? 0
+            updateAllInboxesUnread()
+        case nil:
+            messages = []
+        }
     }
 
-    /// The inbox stays live (IDLE) whatever folder is on screen, so its unread count is current.
-    private func startInboxWatch() {
-        inboxTask?.cancel()
-        guard let syncer, let inbox = inboxName else { return }
-        inboxTask = Task { [weak self] in
+    /// Each account's inbox stays live (IDLE) whatever is on screen, so unread counts are current.
+    private func startInboxWatch(_ runtime: AccountRuntime) {
+        runtime.inboxTask?.cancel()
+        guard let inbox = runtime.inboxName else { return }
+        let ref = FolderRef.folder(account: runtime.config.id, name: inbox)
+        let syncer = runtime.syncer
+        runtime.inboxTask = Task { [weak self] in
             do {
                 for try await report in syncer.push(folder: inbox) {
-                    guard let self, let store = self.store, let account = self.account else { return }
-                    self.unread[inbox] = (try? store.unreadCount(accountID: account.id, mailbox: inbox)) ?? 0
-                    if self.selectedFolder == inbox {
+                    guard let self, let store = self.store else { return }
+                    self.unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
+                    self.updateAllInboxesUnread()
+                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.isSearching {
                         self.reloadMessages()
-                        self.status = report.added > 0 ? "\(report.added) new in \(inbox)" : "\(inbox) up to date"
                     }
+                    if report.added > 0 { self.status = "\(report.added) new for \(runtime.config.email)" }
                 }
             } catch {
-                self?.report(error)
+                self?.report(error, account: runtime.config.email)
             }
         }
     }
@@ -268,10 +380,11 @@ final class AppModel {
         selectedMessageID = nil
         reloadMessages()
         pushTask?.cancel()
-        // The inbox already has its own watch; other folders get one while they are on screen.
-        guard let syncer, let folder = selectedFolder, folder != inboxName else { return }
+        // Inboxes have their own watches; another folder gets one while it is on screen.
+        guard case .folder(let account, let folder)? = selectedFolder, let runtime = runtimes[account],
+              folder != runtime.inboxName else { return }
         status = "Syncing \(folder)..."
-        // One IDLE watch, on the folder being looked at. The first report is the catch-up sync.
+        let syncer = runtime.syncer
         pushTask = Task { [weak self] in
             do {
                 for try await report in syncer.push(folder: folder) {
@@ -291,13 +404,12 @@ final class AppModel {
         body = nil
         inlineImages = [:]
         bodyTask?.cancel()
-        // A message's own folder, not the sidebar's: search results come from any folder.
-        guard let syncer, let message = selectedMessage else { return }
-        let folder = message.mailbox
-        if !message.seen { markReadOnOpen(message, in: folder) }
+        // The message's own account and folder: unified and search lists mix both.
+        guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
+        if !message.seen { markReadOnOpen(message) }
         bodyTask = Task { [weak self] in
             do {
-                let body = try await syncer.body(mailbox: folder, uid: message.uid)
+                let body = try await syncer.body(mailbox: message.mailbox, uid: message.uid)
                 guard let self, self.selectedMessageID == message.id else { return }
                 self.body = body
                 self.inlineImages = InlineImages.extract(fromRaw: body.raw)
@@ -316,7 +428,7 @@ final class AppModel {
         else { return }
         // The web view, not our code, makes these requests; record where they will go first.
         for host in NetworkLedger.remoteHosts(inHTML: current.html ?? "") {
-            ledger?.record(.remoteContent, host: host, port: nil, encrypted: false, accountID: account?.id,
+            ledger?.record(.remoteContent, host: host, port: nil, encrypted: false, accountID: selectedMessage?.accountID,
                            detail: "Images in \"\(selectedMessage?.subject ?? "a message")\"")
         }
         body = rendered
@@ -329,9 +441,10 @@ final class AppModel {
         return UnsubscribeMethod.best(listUnsubscribe: m.listUnsubscribe, oneClickPost: m.listUnsubscribePost)
     }
 
-    /// Leaves the selected message's mailing list by the quietest method it offers.
+    /// Leaves the selected message's mailing list by the quietest method it offers, from the
+    /// account that received it.
     func unsubscribe() {
-        guard let method = unsubscribeMethod, let message = selectedMessage, let account else { return }
+        guard let method = unsubscribeMethod, let message = selectedMessage, let account = config(message.accountID) else { return }
         let list = message.fromName.isEmpty ? message.fromAddress : message.fromName
         switch method {
         case .oneClick(let url):
@@ -344,12 +457,12 @@ final class AppModel {
                 }
             }
         case .email(let to, let subject, let body):
-            guard let syncer else { return }
+            guard let syncer = syncer(account.id) else { return }
             Task {
                 do {
                     let request = OutgoingMessage(from: account.address, to: [MailAddress(address: to)], subject: subject, text: body)
                     _ = try await syncer.queueSend(request, fromDraft: nil, delay: 0)
-                    scheduleSendFlush(after: 0)
+                    scheduleSendFlush(account.id, after: 0)
                     status = "Unsubscribe email sent to \(list)"
                 } catch {
                     report(error)
@@ -368,20 +481,24 @@ final class AppModel {
     // MARK: Actions
 
     struct UndoOffer: Identifiable, Equatable {
-        enum Target: Equatable { case changes([UndoTicket]), send(SendTicket) }
+        enum Target: Equatable { case changes([UndoTicket]), send(SendTicket, accountID: String) }
         let id = UUID()
         let label: String
         let target: Target
     }
     private(set) var undoOffer: UndoOffer?
 
-    /// In Trash or Junk, Delete means "delete permanently" and needs confirmation.
+    /// In Trash or Junk, Delete means "delete permanently" and needs confirmation. Decided by
+    /// each selected message's own folder role (lists can mix folders and accounts).
     var inTrashOrJunk: Bool {
-        // While searching, the selected messages' own folders decide.
-        let names = isSearching ? Set(selectedMessages.map(\.mailbox)) : Set([selectedFolder].compactMap { $0 })
-        guard !names.isEmpty else { return false }
-        return names.allSatisfy { name in
-            let role = folders.first { $0.name == name }?.role
+        let targets = selectedMessages
+        guard !targets.isEmpty else {
+            guard case .folder(let account, let name)? = selectedFolder else { return false }
+            let role = runtimes[account]?.role(of: name)
+            return role == "trash" || role == "junk"
+        }
+        return targets.allSatisfy { m in
+            let role = runtimes[m.accountID]?.role(of: m.mailbox)
             return role == "trash" || role == "junk"
         }
     }
@@ -396,58 +513,72 @@ final class AppModel {
     func toggleRead() { let m = selectedMessages; if !m.isEmpty { perform(.markRead(m.contains { !$0.seen })) } }
     func toggleFlag() { let m = selectedMessages; if !m.isEmpty { perform(.flag(m.contains { !$0.flagged })) } }
 
+    private struct FolderKey: Hashable { let account: String; let mailbox: String }
+
     func perform(_ action: MailAction) {
         let targets = selectedMessages
-        guard let syncer, !targets.isEmpty else { return }
+        guard !targets.isEmpty else { return }
         let hides = action == .archive || action == .trash || action == .deletePermanently
         let next = hides ? neighbour(after: targets) : nil
-        // One queued change per folder (search results can span folders).
-        let byFolder = Dictionary(grouping: targets, by: \.mailbox)
+        // One queued change per account and folder, each through that account's outbox.
+        let groups = Dictionary(grouping: targets) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
         Task {
-            do {
-                var tickets: [UndoTicket] = []
-                for (folder, messages) in byFolder.sorted(by: { $0.key < $1.key }) {
-                    tickets.append(try await syncer.perform(action, mailbox: folder, uids: messages.map(\.uid)))
+            var tickets: [UndoTicket] = []
+            var failures: [String] = []
+            for (key, messages) in groups.sorted(by: { ($0.key.account, $0.key.mailbox) < ($1.key.account, $1.key.mailbox) }) {
+                guard let syncer = syncer(key.account) else { failures.append("\(key.account) is not connected"); continue }
+                do {
+                    tickets.append(try await syncer.perform(action, mailbox: key.mailbox, uids: messages.map(\.uid)))
+                } catch {
+                    failures.append(String(describing: error))
                 }
-                if hides { selectedMessageID = next }
-                reloadMessages()
-                if action == .deletePermanently {
-                    status = Self.label(for: action, count: targets.count)  // nothing to undo
-                } else {
-                    undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .changes(tickets))
-                }
-                // Moves wait out the undo window before they are sent; everything else goes now.
-                scheduleFlush(after: tickets.contains { $0.kind.isMove } ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
-            } catch {
-                report(error)
+            }
+            if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
+            guard !tickets.isEmpty else { return }
+            if hides { selectedMessageID = next }
+            reloadMessages()
+            if action == .deletePermanently {
+                status = Self.label(for: action, count: targets.count)  // nothing to undo
+            } else {
+                undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .changes(tickets))
+            }
+            // Moves wait out the undo window before they are sent; everything else goes now.
+            for account in Set(tickets.map(\.accountID)) {
+                let moves = tickets.contains { $0.accountID == account && $0.kind.isMove }
+                scheduleFlush(account, after: moves ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
             }
         }
     }
 
     func undo() {
-        guard let offer = undoOffer, let syncer else { return }
+        guard let offer = undoOffer else { return }
         undoOffer = nil
-        guard case .changes(let tickets) = offer.target else {
-            if case .send(let sendTicket) = offer.target { undoSend(sendTicket) }
-            return
-        }
-        Task {
-            do {
-                var undone: [UndoTicket] = []
-                for ticket in tickets where try await syncer.undo(ticket) { undone.append(ticket) }
-                guard !undone.isEmpty else {
-                    status = "Already sent to the server, can't undo"
-                    return
+        switch offer.target {
+        case .send(let ticket, let accountID):
+            undoSend(ticket, accountID: accountID)
+        case .changes(let tickets):
+            Task {
+                do {
+                    var undone: [UndoTicket] = []
+                    for ticket in tickets {
+                        if let syncer = syncer(ticket.accountID), try await syncer.undo(ticket) { undone.append(ticket) }
+                    }
+                    guard !undone.isEmpty else {
+                        status = "Already sent to the server, can't undo"
+                        return
+                    }
+                    reloadMessages()
+                    let restored = undone.filter(\.kind.isMove)
+                    if !restored.isEmpty {
+                        selection = Set(messages.filter { m in
+                            restored.contains { $0.accountID == m.accountID && $0.mailbox == m.mailbox && $0.uids.contains(m.uid) }
+                        }.compactMap(\.id))
+                    }
+                    for ticket in undone where !ticket.kind.isMove { scheduleFlush(ticket.accountID, after: 0) }  // reversing flags
+                    status = undone.count == tickets.count ? "Undone: \(offer.label.lowercased())" : "Partly undone: some changes had already been sent"
+                } catch {
+                    report(error)
                 }
-                reloadMessages()
-                let restored = undone.filter(\.kind.isMove)
-                if !restored.isEmpty {
-                    selection = Set(messages.filter { m in restored.contains { $0.mailbox == m.mailbox && $0.uids.contains(m.uid) } }.compactMap(\.id))
-                }
-                if undone.contains(where: { !$0.kind.isMove }) { scheduleFlush(after: 0) }  // reversing flag changes
-                status = undone.count == tickets.count ? "Undone: \(offer.label.lowercased())" : "Partly undone: some changes had already been sent"
-            } catch {
-                report(error)
             }
         }
     }
@@ -456,32 +587,32 @@ final class AppModel {
         if undoOffer?.id == id { undoOffer = nil }
     }
 
-    private func markReadOnOpen(_ message: StoredMessage, in folder: String) {
-        guard let syncer else { return }
+    private func markReadOnOpen(_ message: StoredMessage) {
+        guard let syncer = syncer(message.accountID) else { return }
         Task {
             do {
-                try await syncer.perform(.markRead(true), mailbox: folder, uids: [message.uid])
+                try await syncer.perform(.markRead(true), mailbox: message.mailbox, uids: [message.uid])
                 reloadMessages()
-                scheduleFlush(after: 0)
+                scheduleFlush(message.accountID, after: 0)
             } catch {
                 report(error)
             }
         }
     }
 
-    /// Sends due outbox changes after `delay`. Changes the server rejected were rolled back by
-    /// the syncer; say so. Flag changes that hit an error are retried a little later.
-    private func scheduleFlush(after delay: TimeInterval) {
-        guard let syncer else { return }
+    /// Sends an account's due outbox changes after `delay`. Changes the server rejected were
+    /// rolled back by the syncer; say so. Flag changes that hit an error are retried later.
+    private func scheduleFlush(_ accountID: String, after delay: TimeInterval) {
+        guard let syncer = syncer(accountID) else { return }
         Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             do {
                 let result = try await syncer.flushOutbox()
                 guard let self else { return }
                 if !result.rolledBack.isEmpty { self.lastError = result.rolledBack.joined(separator: "\n") }
-                if result.willRetry > 0 { self.scheduleFlush(after: 10) }
+                if result.willRetry > 0 { self.scheduleFlush(accountID, after: 10) }
                 self.reloadMessages()
-                self.reloadFolders()
+                self.reloadFolders(of: accountID)
             } catch {
                 self?.report(error)
             }
@@ -514,18 +645,31 @@ final class AppModel {
 
     struct DraftSummary: Identifiable, Equatable {
         let id: Int64
+        let accountEmail: String
         let subject: String
         let note: String?
     }
     private(set) var drafts: [DraftSummary] = []
     /// Set to ask the UI to open a compose window for this draft (after Undo Send, failures).
     var draftToOpen: Int64?
-    var canSend: Bool { account?.smtp != nil }
+
+    /// The account a new message or reply is written from: the selected message's account,
+    /// else the selected folder's, else the first account.
+    private var composeAccount: AccountConfig? {
+        let id = selectedMessage?.accountID ?? selectedFolder?.accountID ?? accounts.first?.id
+        return id.flatMap(config)
+    }
+
+    /// The account a draft belongs to (drafts are stored per account).
+    private func draftAccount(_ draftID: Int64) -> String? { try? store?.draft(id: draftID)?.accountID }
+
+    func canSend(draftID: Int64) -> Bool { draftAccount(draftID).flatMap(config)?.smtp != nil }
+    func sendingAccountEmail(draftID: Int64) -> String? { draftAccount(draftID).flatMap(config)?.email }
 
     /// Creates a draft for a new message, or a reply/forward of the selected message, and
     /// returns its ID for the compose window.
     func startCompose(_ kind: ComposeFactory.Kind?) async -> Int64? {
-        guard let syncer, let account else { return nil }
+        guard let account = composeAccount, let syncer = syncer(account.id) else { return nil }
         do {
             var message = ComposeFactory.new(from: account.address)
             if let kind {
@@ -543,12 +687,12 @@ final class AppModel {
     }
 
     func loadDraft(_ id: Int64) async -> (message: OutgoingMessage, note: String?)? {
-        guard let syncer else { return nil }
+        guard let account = draftAccount(id), let syncer = syncer(account) else { return nil }
         return try? await syncer.draft(id: id)
     }
 
     func saveDraft(_ id: Int64, _ message: OutgoingMessage) async {
-        guard let syncer else { return }
+        guard let account = draftAccount(id), let syncer = syncer(account) else { return }
         do {
             try await syncer.saveDraft(message, id: id)
             reloadDrafts()
@@ -559,12 +703,12 @@ final class AppModel {
 
     /// Deletes the draft here and queues removal of its server copy.
     func deleteDraft(_ id: Int64) {
-        guard let syncer else { return }
+        guard let account = draftAccount(id), let syncer = syncer(account) else { return }
         Task {
             do {
                 try await syncer.discardDraft(id: id)
                 reloadDrafts()
-                scheduleFlush(after: 0)
+                scheduleFlush(account, after: 0)
             } catch {
                 report(error)
             }
@@ -574,10 +718,10 @@ final class AppModel {
     /// Puts the draft's current version in the server's Drafts folder (when the server allows
     /// doing that without leaving stale copies behind), so other devices see it.
     func mirrorDraft(_ id: Int64) {
-        guard let syncer else { return }
+        guard let account = draftAccount(id), let syncer = syncer(account) else { return }
         Task {
             do {
-                if try await syncer.mirrorDraft(id: id) { scheduleFlush(after: 0) }
+                if try await syncer.mirrorDraft(id: id) { scheduleFlush(account, after: 0) }
             } catch {
                 status = "Draft kept on this Mac; could not save it to the server"
             }
@@ -586,12 +730,13 @@ final class AppModel {
 
     /// Queues the message (Undo Send window) and closes the draft. Returns false if it was refused.
     func send(draftID: Int64, _ message: OutgoingMessage) async -> Bool {
-        guard let syncer else { return false }
+        guard let account = draftAccount(draftID), let syncer = syncer(account) else { return false }
         do {
             let ticket = try await syncer.queueSend(message, fromDraft: draftID)
             reloadDrafts()
-            undoOffer = UndoOffer(label: "Sending \"\(message.subject.isEmpty ? "(no subject)" : message.subject)\"", target: .send(ticket))
-            scheduleSendFlush(after: AccountSyncer.defaultUndoSendDelay + 0.5)
+            undoOffer = UndoOffer(label: "Sending \"\(message.subject.isEmpty ? "(no subject)" : message.subject)\"",
+                                  target: .send(ticket, accountID: account))
+            scheduleSendFlush(account, after: AccountSyncer.defaultUndoSendDelay + 0.5)
             return true
         } catch {
             report(error)
@@ -599,8 +744,8 @@ final class AppModel {
         }
     }
 
-    private func undoSend(_ ticket: SendTicket) {
-        guard let syncer else { return }
+    private func undoSend(_ ticket: SendTicket, accountID: String) {
+        guard let syncer = syncer(accountID) else { return }
         Task {
             do {
                 if let draftID = try await syncer.undoSend(ticket) {
@@ -616,8 +761,8 @@ final class AppModel {
         }
     }
 
-    private func scheduleSendFlush(after delay: TimeInterval) {
-        guard let syncer else { return }
+    private func scheduleSendFlush(_ accountID: String, after delay: TimeInterval) {
+        guard let syncer = syncer(accountID) else { return }
         Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
             do {
@@ -627,7 +772,7 @@ final class AppModel {
                 var problems = result.returnedToDrafts.map { "\"\($0.subject)\" is back in Drafts. \($0.note)" }
                 problems += result.sentCopyFailures
                 if !problems.isEmpty { self.lastError = problems.joined(separator: "\n\n") }
-                if result.retrying > 0 { self.scheduleSendFlush(after: 30) }
+                if result.retrying > 0 { self.scheduleSendFlush(accountID, after: 30) }
                 self.reloadDrafts()
             } catch {
                 self?.report(error)
@@ -636,11 +781,13 @@ final class AppModel {
     }
 
     private func reloadDrafts() {
-        guard let store, let account else { drafts = []; return }
-        drafts = ((try? store.drafts(accountID: account.id)) ?? []).compactMap { record in
-            guard let id = record.id else { return nil }
-            let subject = (try? OutgoingMessage.decoded(record.payload).subject) ?? ""
-            return DraftSummary(id: id, subject: subject.isEmpty ? "(no subject)" : subject, note: record.note)
+        guard let store else { drafts = []; return }
+        drafts = accounts.flatMap { account in
+            ((try? store.drafts(accountID: account.id)) ?? []).compactMap { record -> DraftSummary? in
+                guard let id = record.id else { return nil }
+                let subject = (try? OutgoingMessage.decoded(record.payload).subject) ?? ""
+                return DraftSummary(id: id, accountEmail: account.email, subject: subject.isEmpty ? "(no subject)" : subject, note: record.note)
+            }
         }
     }
 
@@ -654,9 +801,9 @@ final class AppModel {
         #endif
     }
 
-    private func report(_ error: Error) {
-        debugLog("error: \(error)")
-        lastError = String(describing: error)
+    private func report(_ error: Error, account: String? = nil) {
+        debugLog("error\(account.map { " (\($0))" } ?? ""): \(error)")
+        lastError = account.map { "\($0): \(error)" } ?? String(describing: error)
         status = "Error"
     }
 }
@@ -668,10 +815,16 @@ struct DevAccount {
     var config: AccountConfig
     var password: String
 
-    static func fromEnvironment() -> DevAccount? {
+    /// The account from SPIDER_DEV_IMAP_USER/PASS, plus a second one from SPIDER_DEV_IMAP_USER2/PASS2
+    /// (same server settings), for multi-account testing.
+    static func allFromEnvironment() -> [DevAccount] {
+        [fromEnvironment(suffix: ""), fromEnvironment(suffix: "2")].compactMap { $0 }
+    }
+
+    static func fromEnvironment(suffix: String = "") -> DevAccount? {
         let env = ProcessInfo.processInfo.environment
-        guard let host = env["SPIDER_DEV_IMAP_HOST"], let user = env["SPIDER_DEV_IMAP_USER"],
-              let password = env["SPIDER_DEV_IMAP_PASS"] else { return nil }
+        guard let host = env["SPIDER_DEV_IMAP_HOST"], let user = env["SPIDER_DEV_IMAP_USER" + suffix],
+              let password = env["SPIDER_DEV_IMAP_PASS" + suffix] else { return nil }
         let security: TransportSecurity = env["SPIDER_DEV_IMAP_SECURITY"] == "plain" ? .plainText : .implicitTLS
         let port = Int(env["SPIDER_DEV_IMAP_PORT"] ?? "") ?? (security == .plainText ? 143 : 993)
         let smtp = env["SPIDER_DEV_SMTP_PORT"].flatMap(Int.init).map {

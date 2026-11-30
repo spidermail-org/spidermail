@@ -63,6 +63,29 @@ import Testing
         #expect(try store.search("invoice", accountID: "personal").map(\.uid) == [9])
     }
 
+    @Test func unifiedInboxMergesAccountsNewestFirst() throws {
+        let store = try MailStore(path: path, key: .randomStoreKey())
+        var personal = sample(5, "From personal", from: "Tomas", daysAgo: 1)
+        personal.accountID = "personal"
+        var personalArchive = sample(6, "Archived personal", from: "Tomas", daysAgo: 0.1)
+        personalArchive.accountID = "personal"
+        personalArchive.mailbox = "Archive"
+        try store.upsert([sample(1, "Work old", from: "Elin", daysAgo: 3), sample(2, "Work new", from: "Elin", daysAgo: 0.5), personal, personalArchive])
+        let unified = try store.messages(inFolders: [("work", "INBOX"), ("personal", "INBOX")])
+        #expect(unified.map(\.subject) == ["Work new", "From personal", "Work old"])
+    }
+
+    @Test func deletingAnAccountLeavesTheOthers() throws {
+        let store = try MailStore(path: path, key: .randomStoreKey())
+        var other = sample(9, "Keep me", from: "Anna", daysAgo: 1)
+        other.accountID = "personal"
+        try store.upsert([sample(1, "Remove me", from: "Elin", daysAgo: 1), other])
+        try store.deleteAccountData(accountID: "work")
+        #expect(try store.count() == 1)
+        #expect(try store.search("keep").count == 1)
+        #expect(try store.search("remove").isEmpty)  // FTS rows go with their messages
+    }
+
     @Test func upsertIsIdempotentPerUID() throws {
         let store = try MailStore(path: path, key: .randomStoreKey())
         try store.upsert([sample(7, "Draft v1", from: "Anna", daysAgo: 1)])

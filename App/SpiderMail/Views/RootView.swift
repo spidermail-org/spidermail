@@ -27,7 +27,7 @@ struct RootView: View {
                 Button { compose(nil) } label: { Label("New Message", systemImage: "square.and.pencil") }
                     .keyboardShortcut("n", modifiers: .command)
                     .help("New Message (⌘N)")
-                    .disabled(model.account == nil)
+                    .disabled(model.accounts.isEmpty)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 let message = model.selectedMessage
@@ -88,6 +88,17 @@ struct RootView: View {
         } message: {
             Text("They are removed from the server and cannot be recovered.")
         }
+        .confirmationDialog(
+            "Remove \(model.accountToRemove?.email ?? "this account") from this Mac?",
+            isPresented: Binding(get: { model.accountToRemove != nil }, set: { if !$0 { model.accountToRemove = nil } })
+        ) {
+            Button("Remove Account", role: .destructive) {
+                if let account = model.accountToRemove { Task { await model.removeAccount(account) } }
+                model.accountToRemove = nil
+            }
+        } message: {
+            Text("Its mail, drafts and unsent changes are deleted from this Mac, with its saved password or sign-in. Nothing on the mail server is changed.")
+        }
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)
         }
@@ -106,13 +117,27 @@ struct SidebarView: View {
     var body: some View {
         @Bindable var model = model
         List(selection: $model.selectedFolder) {
-            if let account = model.account {
-                Section(account.email) {
-                    ForEach(model.folders, id: \.name) { folder in
-                        Label(folder.name, systemImage: Self.icon(for: folder.role))
-                            .badge(model.unread[folder.name] ?? 0)
-                            .tag(folder.name)
+            if model.accounts.count > 1 {
+                Label("All Inboxes", systemImage: "tray.2.fill")
+                    .badge(model.unread[.allInboxes] ?? 0)
+                    .tag(FolderRef.allInboxes)
+            }
+            ForEach(model.accounts) { account in
+                Section {
+                    if !model.isConnected(account.id) {
+                        Label("Not connected", systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                     }
+                    ForEach(model.folders(of: account.id), id: \.name) { folder in
+                        let ref = FolderRef.folder(account: account.id, name: folder.name)
+                        Label(folder.name, systemImage: Self.icon(for: folder.role))
+                            .badge(model.unread[ref] ?? 0)
+                            .tag(ref)
+                    }
+                } header: {
+                    Text(account.email)
+                        .contextMenu {
+                            Button("Remove Account…", role: .destructive) { model.accountToRemove = account }
+                        }
                 }
             }
             if !model.drafts.isEmpty {
@@ -123,12 +148,18 @@ struct SidebarView: View {
                                 .lineLimit(1)
                         }
                         .buttonStyle(.plain)
-                        .help(draft.note ?? "Open draft")
+                        .help((model.accounts.count > 1 ? "\(draft.accountEmail): " : "") + (draft.note ?? "Open draft"))
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            Button { model.showAddAccount = true } label: { Label("Add Account…", systemImage: "plus") }
+                .buttonStyle(.borderless)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     static func icon(for role: String?) -> String {

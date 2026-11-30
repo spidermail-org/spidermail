@@ -1,0 +1,30 @@
+import Foundation
+import GRDB
+
+extension MailStore {
+    /// Messages from several folders (possibly of different accounts), newest first: the
+    /// unified "All Inboxes" list.
+    public func messages(inFolders folders: [(accountID: String, mailbox: String)], limit: Int = 500) throws -> [StoredMessage] {
+        guard !folders.isEmpty else { return [] }
+        let clause = folders.map { _ in "(accountID = ? AND mailbox = ?)" }.joined(separator: " OR ")
+        var arguments = StatementArguments()
+        for f in folders { _ = arguments.append(contentsOf: [f.accountID, f.mailbox]) }
+        _ = arguments.append(contentsOf: [limit])
+        return try dbQueue.read { db in
+            try StoredMessage.fetchAll(db, sql: """
+                SELECT * FROM message WHERE (\(clause)) AND hiddenByChange IS NULL
+                ORDER BY date DESC, uid DESC LIMIT ?
+                """, arguments: arguments)
+        }
+    }
+
+    /// Removes everything stored for one account: messages and bodies, folders, queued changes,
+    /// queued sends, drafts and its network ledger entries. Nothing on the server is touched.
+    public func deleteAccountData(accountID: String) throws {
+        try dbQueue.write { db in
+            for table in ["message", "folder", "pending_change", "outgoing", "draft", "network_event"] {
+                try db.execute(sql: "DELETE FROM \(table) WHERE accountID = ?", arguments: [accountID])
+            }
+        }
+    }
+}
