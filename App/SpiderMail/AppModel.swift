@@ -1,0 +1,195 @@
+import Foundation
+import Observation
+import SpiderPrivacy
+import SpiderStore
+import SpiderSync
+
+/// App state. The encrypted store is the only source for what views show; sync writes to it
+/// and the model re-reads after each sync. M1 is read-only: nothing is changed on the server.
+@MainActor @Observable
+final class AppModel {
+    private(set) var account: AccountConfig?
+    private(set) var folders: [StoredFolder] = []
+    private(set) var unread: [String: Int] = [:]
+    private(set) var messages: [StoredMessage] = []
+    private(set) var body: StoredBody?
+    private(set) var status = ""
+    private(set) var lastError: String?
+    var showAddAccount = false
+
+    var selectedFolder: String? {
+        didSet { guard selectedFolder != oldValue else { return }; folderChanged() }
+    }
+    var selectedMessageID: Int64? {
+        didSet { guard selectedMessageID != oldValue else { return }; messageChanged() }
+    }
+    var selectedMessage: StoredMessage? { messages.first { $0.id == selectedMessageID } }
+
+    private var store: MailStore?
+    private var session: SwiftMailIMAPSession?
+    private var syncer: AccountSyncer?
+    private var pushTask: Task<Void, Never>?
+    private var bodyTask: Task<Void, Never>?
+
+    // MARK: Startup and accounts
+
+    func start() async {
+        #if DEBUG
+        if AccountRegistry.load().isEmpty, let dev = DevAccount.fromEnvironment() {
+            try? await addAccount(dev.config, password: dev.password)
+            return
+        }
+        #endif
+        guard let config = AccountRegistry.load().first else {
+            showAddAccount = true
+            return
+        }
+        do {
+            guard let pw = try Keychain.read(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
+                  let password = String(data: pw, encoding: .utf8)
+            else {
+                showAddAccount = true
+                return
+            }
+            try await connect(config, password: password)
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Verifies the login first; only then stores the password and settings.
+    func addAccount(_ config: AccountConfig, password: String) async throws {
+        status = "Signing in to \(config.imap.host)..."
+        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
+        await probe.disconnect()
+        try Keychain.write(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
+        try AccountRegistry.save([config])
+        showAddAccount = false
+        try await connect(config, password: password)
+    }
+
+    private func connect(_ config: AccountConfig, password: String) async throws {
+        account = config
+        let store = try openStore()
+        self.store = store
+        status = "Connecting..."
+        let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
+        self.session = session
+        let syncer = AccountSyncer(accountID: config.id, store: store, session: session)
+        self.syncer = syncer
+        status = "Loading folders..."
+        try await syncer.syncFolderList()
+        reloadFolders()
+        selectedFolder = folders.first { $0.role == "inbox" }?.name ?? folders.first?.name
+    }
+
+    private func openStore() throws -> MailStore {
+        let account = "default"
+        let key: Data
+        if let existing = try Keychain.read(service: AccountConfig.storeKeyService, account: account) {
+            key = existing
+        } else {
+            key = .randomStoreKey()
+            try Keychain.write(key, service: AccountConfig.storeKeyService, account: account)
+        }
+        return try MailStore(path: AppPaths.storeFile.path, key: key)
+    }
+
+    // MARK: Folders and messages
+
+    private func reloadFolders() {
+        guard let store, let account else { return }
+        folders = ((try? store.folders(accountID: account.id)) ?? [])
+            .filter(\.selectable)
+            .sorted { Self.folderOrder($0) < Self.folderOrder($1) }
+        unread = Dictionary(uniqueKeysWithValues: folders.map {
+            ($0.name, (try? store.unreadCount(accountID: account.id, mailbox: $0.name)) ?? 0)
+        })
+    }
+
+    static func folderOrder(_ f: StoredFolder) -> (Int, String) {
+        let roles = ["inbox", "flagged", "drafts", "sent", "archive", "all", "junk", "trash"]
+        return (f.role.flatMap { roles.firstIndex(of: $0) } ?? roles.count, f.name.lowercased())
+    }
+
+    private func reloadMessages() {
+        guard let store, let account, let folder = selectedFolder else { messages = []; return }
+        messages = (try? store.messages(accountID: account.id, mailbox: folder, limit: 500)) ?? []
+        unread[folder] = (try? store.unreadCount(accountID: account.id, mailbox: folder)) ?? 0
+    }
+
+    private func folderChanged() {
+        selectedMessageID = nil
+        reloadMessages()
+        pushTask?.cancel()
+        guard let syncer, let folder = selectedFolder else { return }
+        status = "Syncing \(folder)..."
+        // One IDLE watch, on the folder being looked at. The first report is the catch-up sync.
+        pushTask = Task { [weak self] in
+            do {
+                for try await report in syncer.push(folder: folder) {
+                    guard let self else { return }
+                    self.reloadMessages()
+                    self.status = report.added > 0 ? "\(report.added) new in \(folder)" : "\(folder) up to date"
+                }
+            } catch {
+                self?.report(error)
+            }
+        }
+    }
+
+    // MARK: Reader
+
+    private func messageChanged() {
+        body = nil
+        bodyTask?.cancel()
+        guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
+        bodyTask = Task { [weak self] in
+            do {
+                let body = try await syncer.body(mailbox: folder, uid: message.uid)
+                guard let self, self.selectedMessageID == message.id else { return }
+                self.body = body
+                self.reloadMessages()  // snippet is filled in once the body is downloaded
+            } catch {
+                self?.report(error)
+            }
+        }
+    }
+
+    /// "Load Images": re-render from the stored source with remote content allowed. Trackers stay removed.
+    func loadRemoteContent() {
+        guard let current = body,
+              let rendered = try? AccountSyncer.render(raw: current.raw, messageRowID: current.messageRowID,
+                                                       pipeline: MailHTMLPipeline(), allowRemoteContent: true)
+        else { return }
+        body = rendered
+    }
+
+    func dismissError() { lastError = nil }
+
+    private func report(_ error: Error) {
+        lastError = String(describing: error)
+        status = "Error"
+    }
+}
+
+#if DEBUG
+/// Development shortcut: launch with SPIDER_DEV_IMAP_HOST/PORT/SECURITY/USER/PASS set to add
+/// that account without the sign-in sheet (e.g. the local GreenMail server). Debug builds only.
+struct DevAccount {
+    var config: AccountConfig
+    var password: String
+
+    static func fromEnvironment() -> DevAccount? {
+        let env = ProcessInfo.processInfo.environment
+        guard let host = env["SPIDER_DEV_IMAP_HOST"], let user = env["SPIDER_DEV_IMAP_USER"],
+              let password = env["SPIDER_DEV_IMAP_PASS"] else { return nil }
+        let security: TransportSecurity = env["SPIDER_DEV_IMAP_SECURITY"] == "plain" ? .plainText : .implicitTLS
+        let port = Int(env["SPIDER_DEV_IMAP_PORT"] ?? "") ?? (security == .plainText ? 143 : 993)
+        return DevAccount(
+            config: AccountConfig(email: user, displayName: user, imap: .init(host: host, port: port, security: security), username: user),
+            password: password
+        )
+    }
+}
+#endif

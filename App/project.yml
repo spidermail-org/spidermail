@@ -1,0 +1,39 @@
+# Generate the Xcode project with:  cd App && xcodegen
+# The .xcodeproj is generated output and is not committed.
+name: SpiderMail
+options:
+  bundleIdPrefix: app.spidermail
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+packages:
+  SpiderKit:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"          # sign to run locally; real signing comes with notarisation (M5)
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  SpiderMail:
+    type: application
+    platform: macOS
+    sources: [SpiderMail]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.spidermail.SpiderMail
+        PRODUCT_NAME: Spider Mail
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Spider Mail
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        CODE_SIGN_ENTITLEMENTS: SpiderMail/SpiderMail.entitlements
+    dependencies:
+      - package: SpiderKit
+        product: SpiderSync
+      - package: SpiderKit
+        product: SpiderStore
+      - package: SpiderKit
+        product: SpiderPrivacy

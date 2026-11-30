@@ -1,0 +1,76 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Renders already-sanitised email HTML. Second layer of defence behind MailHTMLPipeline:
+/// JavaScript off, no persistent website data, every network load blocked by a content rule
+/// list unless the user chose "Load Images", and link clicks handed to the default browser.
+struct MessageWebView: NSViewRepresentable {
+    let html: String
+    /// True only after "Load Images"; the HTML then contains remote image URLs (never trackers).
+    let allowRemote: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        view.setValue(false, forKey: "drawsBackground")
+        return view
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        let document = Self.wrap(html)
+        let state = Coordinator.Loaded(document: document, allowRemote: allowRemote)
+        guard context.coordinator.loaded != state else { return }
+        context.coordinator.loaded = state
+        Task { @MainActor in
+            let controller = view.configuration.userContentController
+            controller.removeAllContentRuleLists()
+            if !allowRemote, let rules = await Self.blockAllNetwork() {
+                controller.add(rules)
+            }
+            view.loadHTMLString(document, baseURL: nil)
+        }
+    }
+
+    /// Designed mail is drawn on a white sheet, as its sender built it.
+    static func wrap(_ html: String) -> String {
+        """
+        <!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light">
+        <style>html{background:#fff}body{margin:16px;font:14px -apple-system,sans-serif;color:#141414;word-wrap:break-word}img{max-width:100%;height:auto}</style>
+        </head><body>\(html)</body></html>
+        """
+    }
+
+    @MainActor static var cachedRules: WKContentRuleList?
+
+    @MainActor static func blockAllNetwork() async -> WKContentRuleList? {
+        if let cachedRules { return cachedRules }
+        let json = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
+        let rules = try? await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "spider-block-network", encodedContentRuleList: json)
+        cachedRules = rules
+        return rules
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        struct Loaded: Equatable { var document: String; var allowRemote: Bool }
+        var loaded: Loaded?
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+            // The initial loadHTMLString is allowed; anything else (link clicks, redirects) is not.
+            if action.navigationType == .linkActivated, let url = action.request.url,
+               ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(action.navigationType == .other && action.request.url?.absoluteString == "about:blank" ? .allow : .cancel)
+        }
+    }
+}
