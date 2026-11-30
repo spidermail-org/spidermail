@@ -8,8 +8,8 @@ import SpiderSync
 // credentials are read only from the environment.
 //
 // Real account (app password), e.g. Gmail:
-//   SPIDER_IMAP_HOST=imap.gmail.com SPIDER_IMAP_USER=you@gmail.com SPIDER_IMAP_PASS='app password' \
-//   swift run spider-spike [search terms]
+//   SPIDER_IMAP_HOST=imap.gmail.com SPIDER_IMAP_USER=you@gmail.com swift run spider-spike [search terms]
+//   (asks for the app password with typing hidden; SPIDER_IMAP_PASS also works for scripts)
 //
 // Local GreenMail:
 //   SPIDER_IMAP_HOST=127.0.0.1 SPIDER_IMAP_PORT=3143 SPIDER_IMAP_SECURITY=plain \
@@ -56,8 +56,29 @@ var t = clock.now
 @MainActor func lap() -> Duration { let now = clock.now; defer { t = now }; return now - t }
 
 print("Connecting to \(endpoint.host):\(endpoint.port) (\(endpoint.security.rawValue))...")
-let session = try await SwiftMailIMAPSession.connect(endpoint: endpoint, username: user, password: required("SPIDER_IMAP_PASS"),
+/// The password from SPIDER_IMAP_PASS, or typed at a hidden prompt (keeps it out of shell
+/// history and out of any transcript the command line is copied into).
+func password() -> String {
+    if let value = env["SPIDER_IMAP_PASS"], !value.isEmpty { return value }
+    guard isatty(STDIN_FILENO) != 0, let typed = getpass("App password for \(user) (hidden): ") else {
+        FileHandle.standardError.write(Data("No password: set SPIDER_IMAP_PASS or run in a terminal to be asked.\n".utf8))
+        exit(2)
+    }
+    return String(cString: typed)
+}
+
+let session: SwiftMailIMAPSession
+do {
+    session = try await SwiftMailIMAPSession.connect(endpoint: endpoint, username: user, password: password(),
                                                      ledger: ledger, accountID: user)
+} catch {
+    let text = "\(error)"
+    let hint = text.contains("AUTHENTICATIONFAILED") || text.lowercased().contains("invalid credentials") || text.lowercased().contains("invalid login")
+        ? "The server rejected the address or app password. Check both (for Gmail: a 16-character app password, 2-Step Verification on)."
+        : "Could not connect or sign in."
+    FileHandle.standardError.write(Data("\(hint)\nDetails: \(text)\n".utf8))
+    exit(1)
+}
 print("  connected and logged in in \(lap())")
 
 let syncer = AccountSyncer(accountID: user, store: store, session: session, initialWindow: window)
