@@ -18,6 +18,13 @@ extension MailStore {
         }
     }
 
+    public func messages(rowIDs: [Int64]) throws -> [StoredMessage] {
+        guard !rowIDs.isEmpty else { return [] }
+        return try dbQueue.read { db in
+            try StoredMessage.filter(rowIDs.contains(Column("id")) && Column("hiddenByChange") == nil).fetchAll(db)
+        }
+    }
+
     /// Flagged messages in every folder of every account, newest first (the Flagged mailbox).
     public func flaggedMessages(limit: Int = 500) throws -> [StoredMessage] {
         try dbQueue.read { db in

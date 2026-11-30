@@ -433,7 +433,46 @@ final class AppModel {
 
     /// Full-text search over everything stored locally, every account and folder.
     var searchText = "" {
-        didSet { guard searchText != oldValue else { return }; selection = []; reloadMessages() }
+        didSet {
+            guard searchText != oldValue else { return }
+            selection = []
+            serverHits = []
+            reloadMessages()
+            scheduleServerSearch()
+        }
+    }
+
+    /// Rows found by searching the servers (older mail that was not on this Mac).
+    private var serverHits: [Int64] = []
+    /// Of the rows on screen, those that only the server search found.
+    private(set) var foundOnServer: Set<Int64> = []
+    private(set) var serverSearchStatus: String?
+    private var serverSearchTask: Task<Void, Never>?
+
+    /// After a pause in typing, asks every account's server too. Results merge into the list.
+    private func scheduleServerSearch() {
+        serverSearchTask?.cancel()
+        serverSearchStatus = nil
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        guard query.count >= 2 else { return }
+        let syncers = runtimes.values.map(\.syncer)
+        serverSearchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard let self, !Task.isCancelled, self.searchText.trimmingCharacters(in: .whitespaces) == query else { return }
+            self.serverSearchStatus = "Searching servers…"
+            var ids: [Int64] = []
+            var failed = 0
+            await withTaskGroup(of: [Int64]?.self) { group in
+                for syncer in syncers { group.addTask { try? await syncer.searchServer(query) } }
+                for await result in group { if let result { ids += result } else { failed += 1 } }
+            }
+            guard !Task.isCancelled, self.searchText.trimmingCharacters(in: .whitespaces) == query else { return }
+            self.serverHits = ids
+            self.reloadMessages()
+            let extra = self.foundOnServer.count
+            self.serverSearchStatus = (extra == 0 ? "Nothing more on the servers" : "\(extra) more found on the servers")
+                + (failed > 0 ? " (\(failed) account\(failed == 1 ? "" : "s") could not be searched)" : "")
+        }
     }
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
 
@@ -463,9 +502,22 @@ final class AppModel {
         guard let store else { messages = []; return }
         conversationInfo = [:]
         if isSearching {
-            messages = (try? store.search(searchText, limit: 300)) ?? []
+            let local = (try? store.search(searchText, limit: 300)) ?? []
+            let localIDs = Set(local.compactMap(\.id))
+            let remote = ((try? store.messages(rowIDs: serverHits)) ?? []).filter { !localIDs.contains($0.id ?? -1) }
+            // One row per message: the same Message-ID can be in Inbox and All Mail.
+            var seen = Set<String>()
+            messages = (local + remote)
+                .sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+                .filter { m in m.messageID.map { seen.insert(m.accountID + $0).inserted } ?? true }
+            // "On server": a server hit whose body is still only on the server (it downloads when
+            // opened). Hits matched by subject are also found locally once their header is
+            // stored, so "not in the local results" would undercount.
+            let visible = Set(messages.compactMap(\.id))
+            foundOnServer = Set(serverHits.filter { visible.contains($0) && (try? store.body(messageRowID: $0)) == nil })
             return
         }
+        foundOnServer = []
         /// Folder views list conversations: one row each, newest message first.
         func showConversations(_ folders: [(accountID: String, mailbox: String)], tabs: Bool = false) {
             if tabs { tabCounts = (try? store.unreadConversationsByCategory(inFolders: folders)) ?? [:] }

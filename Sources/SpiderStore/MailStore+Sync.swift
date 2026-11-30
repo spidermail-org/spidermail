@@ -143,6 +143,21 @@ extension MailStore {
         }
     }
 
+    /// Forgets folders the server no longer has (deleted or renamed elsewhere), with everything
+    /// stored from them. Returns the removed names.
+    @discardableResult
+    public func removeFolders(accountID: String, notIn names: Set<String>) throws -> [String] {
+        try dbQueue.write { db in
+            let gone = try String.fetchAll(db, sql: "SELECT name FROM folder WHERE accountID = ?", arguments: [accountID])
+                .filter { !names.contains($0) }
+            for name in gone {
+                _ = try StoredMessage.filter(Column("accountID") == accountID && Column("mailbox") == name).deleteAll(db)
+                try db.execute(sql: "DELETE FROM folder WHERE accountID = ? AND name = ?", arguments: [accountID, name])
+            }
+            return gone
+        }
+    }
+
     public func folders(accountID: String) throws -> [StoredFolder] {
         try dbQueue.read { db in
             try StoredFolder.filter(Column("accountID") == accountID).order(Column("name")).fetchAll(db)

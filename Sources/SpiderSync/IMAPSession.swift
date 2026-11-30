@@ -142,6 +142,10 @@ public protocol IMAPSession: Sendable {
     func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader]
     /// Headers for a UID range of the selected folder (missing UIDs are skipped by the server).
     func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader]
+    /// Headers for specific UIDs of the selected folder (scattered, e.g. search hits).
+    func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader]
+    /// Server-side search of the selected folder (IMAP SEARCH TEXT: headers and body).
+    func search(text: String) async throws -> [UInt32]
     /// Flags for every message in a UID range: also tells us which UIDs still exist.
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
     /// Full RFC 822 source of one message, without setting \Seen.

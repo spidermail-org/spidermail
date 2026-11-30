@@ -43,6 +43,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.searchText = ""
             model.selection = selectionBefore
             FileHandle.standardError.write(Data("[spider-mail] snapshot search: courier=\(bodyHits)\n".utf8))
+            // Server search: counts only.
+            model.searchText = "invoice"
+            let localOnly = model.messages.count
+            try? await Task.sleep(for: .seconds(12))
+            FileHandle.standardError.write(Data("[spider-mail] snapshot server search: invoice local=\(localOnly) total=\(model.messages.count) onServer=\(model.foundOnServer.count) status=\(model.serverSearchStatus ?? "-")\n".utf8))
+            model.searchText = ""
+            model.selection = selectionBefore
             FileHandle.standardError.write(Data("[spider-mail] snapshot state: tabs=\(model.tabCounts.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) toReply=\(model.unread[.toReply] ?? -1)\n".utf8))
             // Bubbles live in a lazy scroll view: render them directly as well.
             let bubbles = VStack(spacing: 14) {

@@ -88,6 +88,18 @@ public final class SwiftMailIMAPSession: IMAPSession {
             .compactMap(Self.header)
     }
 
+    public func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader] {
+        guard !uidList.isEmpty else { return [] }
+        return try await server.fetchMessageInfosBulk(using: UIDSet(uidList.map { UID($0) }), options: .slim, headerFields: Self.headerFields)
+            .compactMap(Self.header)
+    }
+
+    public func search(text: String) async throws -> [UInt32] {
+        // Classic SEARCH (every server has it); ESEARCH-based extendedSearch is not universal.
+        let found: UIDSet = try await server.search(criteria: [.text(text)])
+        return found.toArray().map(\.value)
+    }
+
     public func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
         try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: .uidFlagsOnly)
             .compactMap { info in

@@ -29,7 +29,8 @@ struct MessageListView: View {
                                        conversation: message.id.flatMap { model.conversationInfo[$0] },
                                        selected: message.id.map(model.selection.contains) ?? false,
                                        ringColor: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(message.accountID)) : nil,
-                                       tag: tag(for: message))
+                                       tag: tag(for: message),
+                                       onServer: message.id.map(model.foundOnServer.contains) ?? false)
                                 .id(message.id)
                                 .contentShape(.rect)
                                 .onTapGesture { click(message) }
@@ -84,7 +85,10 @@ struct MessageListView: View {
     }
 
     var subtitle: String {
-        if model.isSearching { return "\(model.messages.count) result\(model.messages.count == 1 ? "" : "s")" }
+        if model.isSearching {
+            let count = "\(model.messages.count) result\(model.messages.count == 1 ? "" : "s")"
+            return model.serverSearchStatus.map { "\(count) · \($0)" } ?? count
+        }
         if !model.status.isEmpty, model.status != "Error" { return model.status }
         let unread = model.messages.filter { !$0.seen }.count
         switch model.selectedFolder {
@@ -276,6 +280,8 @@ struct MessageRow: View {
     let selected: Bool
     var ringColor: Color?
     var tag: (text: String, color: Color)?
+    /// Found by searching the server: the body is still there, it downloads when opened.
+    var onServer = false
     @State private var hovering = false
 
     var sender: String { message.fromName.isEmpty ? message.fromAddress : message.fromName }
@@ -319,8 +325,12 @@ struct MessageRow: View {
                         .layoutPriority(1)
                     }
                 }
-                if message.listUnsubscribe != nil {
-                    Chip(text: "Newsletter", systemImage: "newspaper").padding(.top, 3)
+                if onServer || message.listUnsubscribe != nil {
+                    HStack(spacing: 6) {
+                        if onServer { Chip(text: "On server", systemImage: "icloud", tint: Theme.accent) }
+                        if message.listUnsubscribe != nil { Chip(text: "Newsletter", systemImage: "newspaper") }
+                    }
+                    .padding(.top, 3)
                 }
             }
         }

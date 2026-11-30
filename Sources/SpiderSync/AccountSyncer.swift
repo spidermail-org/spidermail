@@ -59,6 +59,7 @@ public actor AccountSyncer {
     @discardableResult
     public func syncFolderList() async throws -> [StoredFolder] {
         let remote = try await exclusive { try await session.listFolders() }
+        try store.removeFolders(accountID: accountID, notIn: Set(remote.map(\.name)))
         try store.upsertFolders(remote.map {
             StoredFolder(accountID: accountID, name: $0.name, role: $0.role?.rawValue, selectable: $0.selectable)
         })
@@ -118,6 +119,62 @@ public actor AccountSyncer {
         folder.lastSyncedAt = Date()
         try store.saveFolder(folder)
         return report
+    }
+
+    /// Searches the account's mail on the server (IMAP SEARCH TEXT), for mail that is not on this
+    /// Mac. Gmail-style accounts search "All Mail" once; others search Inbox, Archive and Sent.
+    /// Headers of up to `limit` of the newest hits not stored yet are fetched and stored (bodies
+    /// stay on the server until opened). Returns the row IDs of all hits stored here, newest first.
+    public func searchServer(_ query: String, limit: Int = 50) async throws -> [Int64] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let folders = try store.folders(accountID: accountID).filter(\.selectable)
+        let targets: [StoredFolder]
+        if let all = folders.first(where: { $0.role == FolderRole.all.rawValue }) {
+            targets = [all]
+        } else {
+            let roles: [FolderRole] = [.inbox, .archive, .sent]
+            targets = roles.compactMap { role in folders.first { $0.role == role.rawValue } }
+        }
+        var hits: [(folder: String, uid: Int64)] = []
+        var failures: [Error] = []
+        for target in targets {
+          do {
+            let found: [UInt32] = try await exclusive {
+                var folder = target
+                let status = try await select(folder.name)
+                if let known = folder.uidValidity, known != Int64(status.uidValidity) {
+                    try store.resetFolder(accountID: accountID, name: folder.name)
+                    folder.uidValidity = nil
+                }
+                if folder.uidValidity == nil {
+                    // First contact with a folder we do not sync (e.g. All Mail): remember its
+                    // UIDVALIDITY so a later renumbering resets what we store from it.
+                    folder.uidValidity = Int64(status.uidValidity)
+                    try store.saveFolder(folder)
+                }
+                let uids = Array(try await session.search(text: trimmed).sorted(by: >).prefix(limit))
+                let known = try store.uids(accountID: accountID, mailbox: folder.name)
+                let missing = uids.filter { !known.contains(Int64($0)) }
+                if !missing.isEmpty {
+                    let headers = try await session.fetchHeaders(uidList: missing)
+                    try store.upsertThreaded(headers.map { stored($0, mailbox: folder.name) })
+                }
+                return uids
+            }
+            hits += found.map { (target.name, Int64($0)) }
+          } catch {
+            failures.append(error)  // one folder failing must not lose the others' results
+          }
+        }
+        if hits.isEmpty, let first = failures.first, failures.count == targets.count { throw first }
+        var rows: [(id: Int64, date: Date)] = []
+        for hit in hits {
+            if let m = try store.message(accountID: accountID, mailbox: hit.folder, uid: hit.uid), let id = m.id {
+                rows.append((id, m.date ?? .distantPast))
+            }
+        }
+        return rows.sorted { $0.date > $1.date }.prefix(limit).map(\.id)
     }
 
     /// Syncs every folder that has one of `roles` (e.g. Sent, so your replies join their

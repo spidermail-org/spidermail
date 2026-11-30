@@ -47,6 +47,8 @@ actor FakeIMAPSession: IMAPSession {
         notify(folder)
     }
 
+    func removeFolder(_ name: String) { folders[name] = nil }
+
     func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; notify(folder) }
     func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil; notify(folder) }
 
@@ -88,7 +90,7 @@ actor FakeIMAPSession: IMAPSession {
     func select(_ folder: String) async throws -> FolderStatus {
         selected = folder
         if let selectDelay { try await Task.sleep(for: selectDelay) }
-        let f = folders[folder]!
+        guard let f = folders[folder] else { throw InjectedFailure() }  // like "NO SELECT failed. No such mailbox"
         return FolderStatus(uidValidity: f.uidValidity, uidNext: f.nextUID, messageCount: f.messages.count, highestModSeq: nil)
     }
     var current: Folder { folders[selected!]! }
@@ -98,6 +100,20 @@ actor FakeIMAPSession: IMAPSession {
     func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader] {
         current.messages.filter { uids.contains($0.key) }.map(\.value.header).sorted { $0.uid < $1.uid }
     }
+    private(set) var searchedFolders: [String] = []
+    private(set) var headerFetches: [[UInt32]] = []
+    func search(text: String) async throws -> [UInt32] {
+        searchedFolders.append(selected!)
+        let needle = text.lowercased()
+        return current.messages.filter { _, m in
+            m.header.subject.lowercased().contains(needle) || String(decoding: m.raw, as: UTF8.self).lowercased().contains(needle)
+        }.map(\.key).sorted()
+    }
+    func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader] {
+        headerFetches.append(uidList)
+        return uidList.compactMap { current.messages[$0]?.header }
+    }
+
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
         try await fetchHeaders(uids: uids).map { RemoteFlags(uid: $0.uid, seen: $0.seen, flagged: $0.flagged, answered: $0.answered) }
     }
@@ -199,6 +215,20 @@ actor FakeIMAPSession: IMAPSession {
     }
 
     func localUIDs() throws -> [Int64] { try store.uids(accountID: "acct", mailbox: "INBOX").sorted() }
+
+    @Test func foldersDeletedOnTheServerAreForgotten() async throws {
+        await server.deliver("kept")
+        await server.deliver("old", to: "Projects")
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("Projects")
+        #expect(try store.messages(accountID: "acct", mailbox: "Projects").count == 1)
+
+        await server.removeFolder("Projects")
+        let folders = try await s.syncFolderList()
+        #expect(folders.map(\.name) == ["INBOX"])
+        #expect(try store.messages(accountID: "acct", mailbox: "Projects").isEmpty)
+    }
 
     @Test func folderListGetsRoles() async throws {
         await server.deliver("x", to: "Receipts")
