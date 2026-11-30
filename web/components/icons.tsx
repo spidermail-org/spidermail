@@ -1,0 +1,72 @@
+/* Original line glyphs on a 24pt grid, drawn to sit beside the SF Symbols the app uses
+   (SF Symbols cannot be shipped on the web). */
+type IconProps = { className?: string };
+
+const base = {
+  viewBox: "0 0 24 24",
+  fill: "none",
+  stroke: "currentColor",
+  strokeWidth: 1.6,
+  strokeLinecap: "round" as const,
+  strokeLinejoin: "round" as const,
+};
+
+/** The mark: an envelope whose flap is a web strand meeting at one point. */
+export function MarkIcon({ className }: IconProps) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} aria-hidden>
+      <rect x="2" y="2" width="28" height="28" rx="8" fill="currentColor" />
+      <path d="M8 11.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 8 21.5z" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
+      <path d="M8 11.5l8 6.5 8-6.5M12 11.5l4 6.5 4-6.5" fill="none" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function LedgerIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="4" y="3" width="16" height="18" rx="2.5" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>);
+}
+export function LockIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg>);
+}
+export function EyeOffIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2" /><path d="M9.9 14.1a3 3 0 0 1 4.2-4.2" /><path d="M4 20 20 4" /></svg>);
+}
+export function LinkIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>);
+}
+export function BoxIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z" /><path d="M4 7.5 12 12l8-4.5M12 12v9" /></svg>);
+}
+export function NoSignalIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M5 12.5a10 10 0 0 1 3-2M19 12.5a10 10 0 0 0-5.5-2.9M8.5 16a5 5 0 0 1 7 0" /><circle cx="12" cy="19.5" r="0.8" fill="currentColor" stroke="none" /><path d="M4 4l16 16" /></svg>);
+}
+export function BubblesIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h7A2.5 2.5 0 0 1 16 6.5v4a2.5 2.5 0 0 1-2.5 2.5H9l-3 2.5V13H6.5A2.5 2.5 0 0 1 4 10.5z" /><path d="M18 9h.5A1.5 1.5 0 0 1 20 10.5v4a1.5 1.5 0 0 1-1.5 1.5H18v2.5L15 16h-3" /></svg>);
+}
+export function TabsIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="3" y="5" width="18" height="14" rx="2.5" /><path d="M3 9.5h18M9 5v4.5M15 5v4.5" /></svg>);
+}
+export function ReplyIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M9 7 4 12l5 5" /><path d="M4 12h10a6 6 0 0 1 6 6" /></svg>);
+}
+export function ClockIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></svg>);
+}
+export function UndoIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M8 5 4 9l4 4" /><path d="M4 9h10a5 5 0 0 1 0 10h-3" /></svg>);
+}
+export function SearchIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>);
+}
+export function InboxesIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M3 13.5 5.5 6h13l2.5 7.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M3 13.5h5l1.5 2.5h5l1.5-2.5h5" /></svg>);
+}
+export function UnsubscribeIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="3" y="5.5" width="18" height="13" rx="2.5" /><path d="m3.5 7 8.5 6 8.5-6" /><path d="M15 15.5l4 4M19 15.5l-4 4" /></svg>);
+}
+export function KeyboardIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="2.5" y="6" width="19" height="12" rx="2.5" /><path d="M6 10h.01M9 10h.01M12 10h.01M15 10h.01M18 10h.01M8 14h8" /></svg>);
+}
+export function DownloadIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" /></svg>);
+}

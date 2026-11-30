@@ -4,3 +4,4 @@
 .DS_Store
 App/*.xcodeproj/
 App/Signing.xcconfig
+releases/

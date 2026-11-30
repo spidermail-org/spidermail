@@ -1,0 +1,19 @@
+# Joins the shared `proxy` network like the other sites on the server and publishes no ports:
+# nginx reaches the container by name. Build with the public values in .env.local:
+#
+#   docker compose --env-file .env.local up -d --build
+services:
+  spidermail:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL}
+        NEXT_PUBLIC_SOURCE_URL: ${NEXT_PUBLIC_SOURCE_URL}
+    container_name: spidermail
+    restart: unless-stopped
+    networks:
+      - proxy
+
+networks:
+  proxy:
+    external: true

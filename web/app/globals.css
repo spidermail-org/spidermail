@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+/*
+  Colours are the app's own, from App/SpiderMail/Views/Theme.swift, so the site and the app read
+  as one thing. Change them there first, then here.
+*/
+:root {
+  --canvas: #ffffff;
+  --canvas-alt: #f6f6f8;          /* Theme.sidebarCard */
+  --wash-a: #f3eef7;              /* Theme.windowGradient */
+  --wash-b: #e7eefb;
+  --card: #ffffff;                /* Theme.card */
+  --card-border: #e4e4ea;         /* Theme.cardBorder */
+  --selection: #dcebfd;           /* Theme.selection */
+  --field: #f4f4f6;               /* Theme.field */
+  --ink: #1d1d1f;
+  --ink-secondary: rgba(0, 0, 0, 0.68);
+  --ink-tertiary: rgba(0, 0, 0, 0.5);
+  --accent: #1f7aec;              /* Theme.accent */
+  --accent-hover: #1a6ad0;
+  --flag: #f2a000;                /* Theme.flag */
+  --hairline: rgba(0, 0, 0, 0.1);
+  --bubble-mine: #1f7aec;
+  --bubble-theirs: #f0f0f4;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 40px rgba(40, 30, 80, 0.1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #121217;
+    --canvas-alt: #1f2025;
+    --wash-a: #1b1a22;
+    --wash-b: #161c26;
+    --card: #23242a;
+    --card-border: #34353d;
+    --selection: #1e3a5c;
+    --field: #2a2b31;
+    --ink: #f2f2f5;
+    --ink-secondary: rgba(255, 255, 255, 0.78);
+    --ink-tertiary: rgba(255, 255, 255, 0.54);
+    --accent: #4a9bff;
+    --accent-hover: #6aaeff;
+    --flag: #ffb524;
+    --hairline: rgba(255, 255, 255, 0.12);
+    --bubble-mine: #2f7fe6;
+    --bubble-theirs: #2e2f36;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.45);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-canvas-alt: var(--canvas-alt);
+  --color-card: var(--card);
+  --color-card-border: var(--card-border);
+  --color-selection: var(--selection);
+  --color-field: var(--field);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-tertiary: var(--ink-tertiary);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-flag: var(--flag);
+  --color-hairline: var(--hairline);
+  --color-bubble-mine: var(--bubble-mine);
+  --color-bubble-theirs: var(--bubble-theirs);
+
+  /* System fonts only. A webfont is a request to somebody's server, and this site makes none. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  border-color: var(--hairline);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 5rem;
+  background: var(--canvas);
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  /* The window backdrop the app draws its panes on. */
+  .wash {
+    background: linear-gradient(135deg, var(--wash-a), var(--wash-b));
+  }
+  .pane {
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--shadow);
+  }
+}
+
+@utility type-display {
+  letter-spacing: -0.022em;
+  line-height: 1.05;
+  font-weight: 650;
+}
+
+@utility type-headline {
+  letter-spacing: -0.016em;
+  line-height: 1.15;
+  font-weight: 600;
+}
+
+@utility type-body {
+  letter-spacing: -0.01em;
+  line-height: 1.55;
+}
+
+@utility type-eyebrow {
+  letter-spacing: 0.04em;
+  font-weight: 600;
+}

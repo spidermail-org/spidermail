@@ -101,6 +101,30 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   grep -q "status: Accepted" "$OUT/notary.log" || fail "notarization was not accepted (see: xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE)"
   xcrun stapler staple "$DMG"
   spctl --assess --type open --context context:primary-signature -v "$DMG" || fail "Gatekeeper rejects the .dmg"
+
+  step "Publish to the site's release list"
+  # Only a notarized build gets here. The DMG is kept in releases/ (gitignored) for upload, and
+  # web/public/releases.json gains the entry the download page reads; deploy the site after
+  # copying the DMG to the server (see web/CLAUDE.md).
+  mkdir -p "$ROOT/releases"
+  cp "$DMG" "$ROOT/releases/"
+  BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$APP/Contents/Info.plist")
+  MINOS=$(/usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$APP/Contents/Info.plist")
+  python3 - "$ROOT/web/public/releases.json" "$VERSION" "$BUILD" "$(basename "$DMG")" "$(stat -f %z "$DMG")" \
+      "$(shasum -a 256 "$DMG" | cut -d' ' -f1)" "$(date +%Y-%m-%d)" "$MINOS" <<'PY'
+import json, sys
+path, version, build, file, size, sha, date, minos = sys.argv[1:]
+try:
+    data = json.load(open(path))
+except FileNotFoundError:
+    data = {"releases": []}
+releases = [r for r in data.get("releases", []) if r.get("version") != version]
+releases.insert(0, {"version": version, "build": build, "file": file, "size": int(size),
+                    "sha256": sha, "date": date, "minimumSystem": minos})
+json.dump({"releases": releases}, open(path, "w"), indent=2)
+open(path, "a").write("\n")
+PY
+  print "  releases/$(basename "$DMG") and web/public/releases.json updated"
 else
   print -P "%F{yellow}Not notarized (NOTARY_PROFILE unset): Gatekeeper will block this .dmg on other Macs.%f"
 fi

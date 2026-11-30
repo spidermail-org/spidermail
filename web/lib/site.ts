@@ -1,0 +1,16 @@
+/**
+ * Facts more than one page needs, and the ones that belong to whoever runs the site.
+ *
+ * SITE_URL comes from the environment at build time (Next inlines NEXT_PUBLIC_*). Unset, it is
+ * localhost, which is right for `npm run dev` and wrong for production: Open Graph URLs and the
+ * download links would point at localhost, so the Docker build refuses to run without it.
+ *
+ * SOURCE_URL is the public repository. Until it is set, the site does not claim the code can be
+ * read: "open source" with no link is a promise nobody can check.
+ */
+export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
+export const SITE_NAME = "Spider Mail";
+export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || null;
+
+/** The DMGs are served by nginx from this folder, never through Next. */
+export const RELEASES_PATH = "/releases/";

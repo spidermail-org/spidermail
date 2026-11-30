@@ -46,6 +46,9 @@ dev/release.sh
 # Keychain items: services com.nihaln.spidermail.imap-password and com.nihaln.spidermail.store-key.
 ```
 
+## Website
+`web/`: the download page (Next.js 16, set up like macroom's site). Its own rules are in `web/CLAUDE.md`: no third-party requests, every claim maps to app code, only notarized builds are listed (`dev/release.sh` writes `web/public/releases.json`).
+
 ## Layout and architecture
 - `SpiderSync`: `IMAPSession` is **our** facade (our own `RemoteFolder`/`RemoteHeader`/`FolderStatus` types). `SwiftMailIMAPSession` is the only adapter that touches SwiftMail's IMAP types; nothing else should. `AccountSyncer` (actor, one per account) writes the store: folder list with roles, per-folder sync (UIDVALIDITY reset -> reconcile flags and deletions for the UID window we hold via one flags fetch -> fetch UIDs above our highest, or the newest `initialWindow` on first sync), and on-demand bodies.
 - Bodies: fetched with BODY.PEEK (must never set \Seen), stored raw in `message_body`, parsed with SwiftMail's `EMLParser`, HTML stored **after** `MailHTMLPipeline` with remote content blocked. "Load Images" re-renders from the stored raw via `AccountSyncer.render(..., allowRemoteContent: true)`, no network.
