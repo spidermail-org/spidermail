@@ -120,7 +120,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         "IMAPServer(": ["Sources/SpiderSync/SwiftMailIMAPSession.swift"],
         "SMTPServer(": ["Sources/SpiderSync/SwiftMailSMTPTransport.swift"],
         "WKWebView(": ["App/SpiderMail/Views/MessageWebView.swift"],
-        "NSWorkspace.shared.open": ["App/SpiderMail/BrowserHandoff.swift"],
+        // AttachmentFiles.swift: opens local files it wrote itself (checked), never a URL.
+        "NSWorkspace.shared.open": ["App/SpiderMail/BrowserHandoff.swift", "App/SpiderMail/AttachmentFiles.swift"],
         // OAuth.swift: the sign-in redirect receiver, bound to 127.0.0.1 only (inbound, local).
         "NWConnection": ["Sources/SpiderSync/OAuth.swift"], "NWListener": ["Sources/SpiderSync/OAuth.swift"], "NWBrowser": [], "CFSocket": [], "CFStream": [],
         "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [], "contentsOf: URL(string": [],

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import SpiderPrivacy
@@ -64,6 +65,10 @@ final class AppModel {
     private(set) var conversation: [StoredMessage] = []
     private(set) var conversationBodies: [Int64: StoredBody] = [:]
     private(set) var inlineImages: [String: InlineImage] = [:]
+    /// Attachments of the messages on screen, by message row ID (decoded from the stored source).
+    private(set) var attachments: [Int64: [MailAttachment]] = [:]
+    /// The file Quick Look is showing (set by `quickLook`, cleared when the panel closes).
+    var previewURL: URL?
     private(set) var status = ""
     private(set) var lastError: String?
     var showAddAccount = false
@@ -125,12 +130,43 @@ final class AppModel {
             showAddAccount = true
             return
         }
-        await withTaskGroup(of: Void.self) { group in
-            for config in accounts where runtimes[config.id] == nil {
-                group.addTask { await self.connectSaved(config) }
+        let tasks = accounts.filter { runtimes[$0.id] == nil }.map(startConnecting)
+        for task in tasks { await task.value }
+        reloadDrafts()
+    }
+
+    /// One connect loop per account at a time; a new one (after wake) replaces a waiting one.
+    private var connectTasks: [String: Task<Void, Never>] = [:]
+
+    @discardableResult
+    private func startConnecting(_ config: AccountConfig) -> Task<Void, Never> {
+        connectTasks[config.id]?.cancel()
+        let task = Task { await self.connectSaved(config) }
+        connectTasks[config.id] = task
+        return task
+    }
+
+    private var catchUpTask: Task<Void, Never>?
+
+    /// After sleep or a network change, every connection may be dead without the app knowing
+    /// (the server or a NAT forgot it). Waiting for timeouts can take many minutes, so each account
+    /// is reconnected from scratch: a fresh session, IDLE watches restarted, and a sync that
+    /// catches up on what arrived meanwhile. Repeated triggers within `delay` collapse into one.
+    func catchUp(reason: String, after delay: Duration) {
+        catchUpTask?.cancel()
+        catchUpTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.store != nil else { return }
+            self.debugLog("catch up (\(reason)): reconnecting \(self.accounts.count) account(s)")
+            for config in self.accounts {
+                if let old = self.runtimes.removeValue(forKey: config.id) {
+                    old.stop()
+                    if self.selectedFolder?.accountID == config.id { self.pushTask?.cancel() }
+                    Task.detached { await old.session.disconnect() }  // may hang on a dead socket; never wait for it
+                }
+                self.startConnecting(config)
             }
         }
-        reloadDrafts()
     }
 
     /// Connects a saved account, retrying with backoff when the failure looks temporary
@@ -288,12 +324,22 @@ final class AppModel {
         let runtime = AccountRuntime(config: config, session: session, syncer: syncer)
         runtimes[config.id] = runtime
         debugLog("connected \(config.email); loading folders")
-        try await syncer.syncFolderList()
+        do {
+            try await syncer.syncFolderList()
+        } catch {
+            // Do not leave a registered account with nothing syncing: the retry loop only runs
+            // while the account has no runtime.
+            if runtimes[config.id] === runtime { runtimes.removeValue(forKey: config.id) }
+            runtime.stop()
+            Task.detached { await session.disconnect() }
+            throw error
+        }
         reloadFolders(of: config.id)
         debugLog("folders for \(config.email): \(runtime.folders.count), roles: " + runtime.folders.compactMap { f in f.role.map { "\($0)=\(f.name)" } }.joined(separator: ", "))
         startInboxWatch(runtime)
         startBackgroundSync(runtime)
         startSnoozeWaker(runtime)
+        if selectedFolder?.accountID == config.id { startFolderWatch() }  // after a reconnect
         if selectedFolder == nil {
             selectedFolder = accounts.count > 1 ? .allInboxes : runtime.inboxName.map { .folder(account: config.id, name: $0) }
         } else if selectedFolder == .allInboxes {
@@ -313,6 +359,7 @@ final class AppModel {
     /// Stops syncing an account and deletes everything stored for it on this Mac: mail, drafts,
     /// queued changes, ledger entries and its Keychain items. Nothing on the server changes.
     func removeAccount(_ config: AccountConfig) async {
+        connectTasks.removeValue(forKey: config.id)?.cancel()
         if let runtime = runtimes.removeValue(forKey: config.id) {
             runtime.stop()
             await runtime.session.disconnect()
@@ -357,6 +404,7 @@ final class AppModel {
         unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
         unread[.flagged] = (try? store?.flaggedCount()) ?? 0  // shown as a count, not "unread"
         unread[.toReply] = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email)).count) ?? 0
+        updateDockBadge()
     }
 
     /// Unread messages in one account's inbox (the sidebar's account rows).
@@ -603,11 +651,48 @@ final class AppModel {
                         if (try? await syncer.prefetchBodies(mailbox: inbox)) ?? 0 > 0 { self?.reloadMessages() }
                     }
                     if report.added > 0 { self.status = "\(report.added) new for \(runtime.config.email)" }
+                    self.notifyNewMail(report, runtime: runtime)
                 }
             } catch {
                 self?.report(error, account: runtime.config.email)
             }
         }
+    }
+
+    // MARK: Notifications and badge
+
+    private func notifyNewMail(_ report: AccountSyncer.FolderReport, runtime: AccountRuntime) {
+        guard let store, !report.isInitial, !report.addedUIDs.isEmpty else { return }
+        let added = report.addedUIDs.compactMap { try? store.message(accountID: runtime.config.id, mailbox: report.folder, uid: $0) }
+        let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: accounts.map(\.email))
+        debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification")
+        guard !worth.isEmpty else { return }
+        let label = accounts.count > 1 ? accountLabel(runtime.config.id) : nil
+        Task { await MailNotifier.shared.notify(worth, accountLabel: label) }
+    }
+
+    /// A notification was clicked: show that message (or the inboxes, for a summary).
+    func openFromNotification(rowID: Int64?) {
+        guard let store else { return }
+        let message = rowID.flatMap { try? store.messages(rowIDs: [$0]).first }
+        if let message, accounts.count <= 1, let inbox = runtimes[message.accountID]?.inboxName {
+            selectedFolder = .folder(account: message.accountID, name: inbox)
+        } else {
+            selectedFolder = .allInboxes
+        }
+        inboxTab = nil
+        guard let message else { return }
+        // Lists show one row per conversation: select the row that stands for this message.
+        let row = messages.first { $0.id == message.id }
+            ?? messages.first { $0.threadID != nil && $0.threadID == message.threadID && $0.accountID == message.accountID }
+        if let id = row?.id { selection = [id] }
+    }
+
+    /// Dock badge: unread conversations in Primary, the same number the Primary tab shows.
+    /// Updates and Promos do not count, so newsletters cannot keep the badge up.
+    private func updateDockBadge() {
+        let primary = (try? store?.unreadConversationsByCategory(inFolders: inboxFolders)[.primary]) ?? 0
+        NSApp.dockTile.badgeLabel = primary > 0 ? "\(primary)" : nil
     }
 
     // MARK: Snooze
@@ -679,8 +764,12 @@ final class AppModel {
         searchText = ""
         selectedMessageID = nil
         reloadMessages()
+        startFolderWatch()
+    }
+
+    /// Inboxes have their own watches; another folder gets one while it is on screen.
+    private func startFolderWatch() {
         pushTask?.cancel()
-        // Inboxes have their own watches; another folder gets one while it is on screen.
         guard case .folder(let account, let folder)? = selectedFolder, let runtime = runtimes[account],
               folder != runtime.inboxName else { return }
         status = "Syncing \(folder)..."
@@ -705,6 +794,7 @@ final class AppModel {
         inlineImages = [:]
         conversation = []
         conversationBodies = [:]
+        attachments = [:]
         bodyTask?.cancel()
         // The message's own account and folder: unified and search lists mix both.
         guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
@@ -721,13 +811,13 @@ final class AppModel {
                 guard let self, self.selectedMessageID == message.id else { return }
                 self.body = first
                 self.inlineImages = InlineImages.extract(fromRaw: first.raw)
-                if let id = message.id { self.conversationBodies[id] = first }
+                if let id = message.id { await self.keep(first, for: id) }
                 for other in members.reversed() where other.id != message.id {
                     try Task.checkCancellation()
                     guard let otherSyncer = self.syncer(other.accountID), let id = other.id else { continue }
                     let b = try await otherSyncer.body(mailbox: other.mailbox, uid: other.uid)
                     guard self.selectedMessageID == message.id else { return }
-                    self.conversationBodies[id] = b
+                    await self.keep(b, for: id)
                 }
                 self.reloadMessages()  // snippets are filled in once bodies are downloaded
             } catch is CancellationError {
@@ -735,6 +825,78 @@ final class AppModel {
                 self?.report(error)
             }
         }
+    }
+
+    /// Keeps a body for the reader and decodes its attachments off the main thread.
+    private func keep(_ body: StoredBody, for id: Int64) async {
+        conversationBodies[id] = body
+        let raw = body.raw
+        let files = await Task.detached(priority: .userInitiated) { Attachments.extract(fromRaw: raw) }.value
+        if conversationBodies[id] != nil { attachments[id] = files }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SPIDER_DEV_ATTACHMENT_CHECK"] != nil, let file = files.first {
+            do {
+                let url = try AttachmentFiles.write(file)
+                let quarantined = getxattr(url.path, "com.apple.quarantine", nil, 0, 0, 0) > 0
+                let mode = (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int).map { String($0, radix: 8) } ?? "?"
+                debugLog("attachment check: \(files.count) file(s), first \(file.filename) \(file.size) B, written mode \(mode), quarantined=\(quarantined)")
+                AttachmentFiles.removeAll()
+            } catch {
+                debugLog("attachment check failed: \(error)")
+            }
+        }
+        #endif
+    }
+
+    // MARK: Attachments
+
+    /// Shows the attachment in Quick Look (a quarantined copy in the app's temporary folder).
+    func quickLook(_ attachment: MailAttachment) {
+        do { previewURL = try AttachmentFiles.write(attachment) } catch { report(error) }
+    }
+
+    /// Opens the attachment in the app macOS picks for it. Gatekeeper checks it first, as it
+    /// would a download.
+    func openAttachment(_ attachment: MailAttachment) {
+        do { AttachmentFiles.open(try AttachmentFiles.write(attachment)) } catch { report(error) }
+    }
+
+    /// Asks where to save the attachment, then writes it there.
+    func saveAttachment(_ attachment: MailAttachment) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = attachment.filename
+        panel.canCreateDirectories = true
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            do { try AttachmentFiles.save(attachment, to: url); self?.status = "Saved \(url.lastPathComponent)" }
+            catch { self?.report(error) }
+        }
+        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: done) } else { panel.begin(completionHandler: done) }
+    }
+
+    /// Saves every attachment of a message into a folder the user picks.
+    func saveAllAttachments(_ files: [MailAttachment]) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Save Here"
+        let done: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let folder = panel.url else { return }
+            var saved = 0
+            for file in files {
+                var url = folder.appendingPathComponent(file.filename)
+                var n = 2
+                while FileManager.default.fileExists(atPath: url.path) {
+                    let stem = (file.filename as NSString).deletingPathExtension, ext = (file.filename as NSString).pathExtension
+                    url = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+                    n += 1
+                }
+                do { try AttachmentFiles.save(file, to: url); saved += 1 } catch { self?.report(error) }
+            }
+            self?.status = "Saved \(saved) attachment\(saved == 1 ? "" : "s")"
+        }
+        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: done) } else { panel.begin(completionHandler: done) }
     }
 
     /// Whether a message was sent by one of your accounts (it goes on the right).
@@ -941,6 +1103,7 @@ final class AppModel {
     /// Marks the given messages read (opening a conversation reads all of its unread messages
     /// in that folder), one queued change per account and folder.
     private func markReadOnOpen(_ messages: [StoredMessage]) {
+        MailNotifier.shared.clear(rowIDs: messages.compactMap(\.id))
         let groups = Dictionary(grouping: messages) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
         Task {
             for (key, group) in groups {

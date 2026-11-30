@@ -1,18 +1,29 @@
 import AppKit
 import SpiderSync
 import SwiftUI
+import UserNotifications
 
 /// Owns the model and starts it at launch, independent of which windows exist: state
 /// restoration can bring back only a compose or Network Activity window, and sync must run anyway.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
+    private var connectivity: ConnectivityWatcher?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AttachmentFiles.removeAll()  // copies left by a crash or force quit
+        // Set before launch finishes, so a click that launched the app is not lost.
+        UNUserNotificationCenter.current().delegate = MailNotifier.shared
+        MailNotifier.shared.onOpen = { [model] id in model.openFromNotification(rowID: id) }
         Task { await model.start() }
+        connectivity = ConnectivityWatcher { [model] reason, delay in model.catchUp(reason: reason, after: delay) }
         #if DEBUG
         if let path = ProcessInfo.processInfo.environment["SPIDER_DEV_SNAPSHOT"] { snapshot(to: path) }
         #endif
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AttachmentFiles.removeAll()
     }
 
     #if DEBUG

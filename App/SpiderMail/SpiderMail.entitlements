@@ -10,8 +10,8 @@
 	<!-- Listening socket for the OAuth sign-in redirect only; bound to 127.0.0.1, one request, then closed. -->
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<!-- Read-only access to files the user picks in the Open panel (attachments). -->
-	<key>com.apple.security.files.user-selected.read-only</key>
+	<!-- Access only to files the user picks: in the Open panel (attaching) and the Save panel (saving an attachment). -->
+	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
 </dict>
 </plist>

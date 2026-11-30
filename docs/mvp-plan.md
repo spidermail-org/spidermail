@@ -96,7 +96,8 @@ Total: about 20 weeks part-time (2 + 4 + 4 + 3 + 4 + 3). M4 and M5 each gained a
 - M0 done (findings in docs/m0-findings.md), except the real-provider test, which needs the owner's app password.
 - M1 done: sync engine (folders, incremental sync, flags, deletions, UIDVALIDITY), IDLE push, bodies through the privacy pipeline, SwiftUI app.
 - M2 done: outbox with undo (read, flag, archive, trash, permanent delete), compose/reply/forward/attachments, Undo Send, drafts mirrored to the server, multi-select. Ahead of the M2 plan: Undo Send and the privacy pipeline (M3) were built early.
-- M4 done: search, keyboard, Microsoft sign-in (client ID pending), multiple accounts, threading and tabs, snooze, CONDSTORE fast path.
+- M4 mostly done: search, keyboard, Microsoft sign-in (client ID pending), multiple accounts, threading and tabs, snooze, CONDSTORE fast path. Not done: iCloud/Yahoo/Fastmail tested (only Gmail and GreenMail so far), Outlook/Microsoft 365 tested (needs the client ID).
+- MVP gaps found 2026-12-01 and closed: received attachments (Quick Look, open, save), notifications + Dock badge, catch-up after sleep/network change. Still open from the "In" list: per-account signature, search operators (from:, has:attachment, is:unread), per-sender image allow, basic rich-text compose, opening drafts made on other devices.
 - M5 started 2026-12-01: release pipeline (`dev/release.sh`: Developer ID, audit, signed .dmg; notarization once a notarytool profile exists). Bundle ID is com.nihaln.spidermail.
 - M3 mostly done: network ledger (recorded at every connection point, build-time boundary test, lsof verification script), one-click unsubscribe, encrypted store, tracker/image/link protection. Remaining: update channel.
 

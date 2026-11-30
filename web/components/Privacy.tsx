@@ -37,7 +37,7 @@ const CLAIMS = [
   {
     icon: BoxIcon,
     title: "Sandboxed, with four permissions",
-    body: "Network as a client, a listener bound to your own Mac for the sign-in redirect, and read access only to files you pick as attachments. Nothing more is in the signed app, and the release is checked for exactly that set.",
+    body: "Network as a client, a listener bound to your own Mac for the sign-in redirect, and access only to files you pick: to attach, or to save an attachment. Nothing more is in the signed app, and the release is checked for exactly that set.",
   },
 ];
 

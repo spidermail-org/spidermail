@@ -16,7 +16,7 @@ OUT=$ROOT/.build/release
 APP_NAME="Spider Mail"
 ALLOWED_ENTITLEMENTS=(
   com.apple.security.app-sandbox
-  com.apple.security.files.user-selected.read-only
+  com.apple.security.files.user-selected.read-write
   com.apple.security.network.client
   com.apple.security.network.server
 )

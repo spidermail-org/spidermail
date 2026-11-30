@@ -50,6 +50,11 @@ public actor AccountSyncer {
         /// How existing messages were checked: every flag, only changes since the CONDSTORE
         /// checkpoint, or not at all (nothing changed on the server).
         public var check: Check = .full
+        /// UIDs stored by this sync (new mail, or the first window).
+        public var addedUIDs: [Int64] = []
+        /// First sync of the folder, or a resync after UIDVALIDITY changed: what was added is
+        /// existing mail, not new mail (nothing to notify about).
+        public var isInitial = false
         public enum Check: Sendable, Equatable { case full, changedSince, unchanged }
     }
 
@@ -79,6 +84,7 @@ public actor AccountSyncer {
     private func syncFolderLocked(_ name: String) async throws -> FolderReport {
         guard var folder = try store.folder(accountID: accountID, name: name) else { throw SyncError.unknownFolder(name) }
         var report = FolderReport(folder: name)
+        report.isInitial = folder.uidValidity == nil
         let status = try await select(name)
 
         if let known = folder.uidValidity, known != Int64(status.uidValidity) {
@@ -86,6 +92,7 @@ public actor AccountSyncer {
             try store.resetFolder(accountID: accountID, name: name)
             folder = try store.folder(accountID: accountID, name: name) ?? folder
             report.wasReset = true
+            report.isInitial = true
         }
 
         let local = try store.uids(accountID: accountID, mailbox: name)
@@ -143,6 +150,7 @@ public actor AccountSyncer {
         let fresh = headers.filter { !local.contains(Int64($0.uid)) }
         try store.upsertThreaded(fresh.map { stored($0, mailbox: name) })
         report.added = fresh.count
+        report.addedUIDs = fresh.map { Int64($0.uid) }
 
         // 3. CONDSTORE does not report expunges. The message count does: last count + arrivals
         // (UIDs at or above the last UIDNEXT) - current count = messages removed since then.

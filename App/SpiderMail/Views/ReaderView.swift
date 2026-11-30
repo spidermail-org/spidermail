@@ -137,15 +137,11 @@ struct ReaderView: View {
             }
             .clipShape(.rect(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.cardBorder, lineWidth: 1))
-            HStack(spacing: 4) {
-                Text(metaLine(message))
-                if !body.attachmentNames.isEmpty {
-                    Text("·")
-                    Image(systemName: "paperclip")
-                    Text(body.attachmentNames.replacingOccurrences(of: "\n", with: ", ")).lineLimit(1)
-                }
+            if let id = message.id, let files = model.attachments[id], !files.isEmpty {
+                AttachmentStrip(files: files)
             }
-            .font(.caption).foregroundStyle(.secondary)
+            Text(metaLine(message))
+                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
     }
@@ -309,15 +305,11 @@ struct Bubble: View {
                     .font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.leading, 4)
             }
             content
-            HStack(spacing: 4) {
-                Text(meta)
-                if let names = stored?.attachmentNames, !names.isEmpty {
-                    Text("·")
-                    Image(systemName: "paperclip")
-                    Text(names.replacingOccurrences(of: "\n", with: ", ")).lineLimit(1)
-                }
+            if let id = message.id, let files = model.attachments[id], !files.isEmpty {
+                AttachmentStrip(files: files, alignment: mine ? .trailing : .leading)
             }
-            .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+            Text(meta)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
         }
         .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }

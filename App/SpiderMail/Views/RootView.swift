@@ -1,3 +1,4 @@
+import QuickLook
 import SpiderStore
 import SpiderSync
 import SwiftUI
@@ -54,6 +55,7 @@ struct RootView: View {
         } message: {
             Text("Its mail, drafts and unsent changes are deleted from this Mac, with its saved password or sign-in. Nothing on the mail server is changed.")
         }
+        .quickLookPreview($model.previewURL)
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)
         }
