@@ -120,6 +120,18 @@ public actor AccountSyncer {
         return report
     }
 
+    /// Syncs every folder that has one of `roles` (e.g. Sent, so your replies join their
+    /// conversations without opening Sent). Folders without that role are left alone.
+    @discardableResult
+    public func syncFolders(withRoles roles: Set<FolderRole>) async throws -> [FolderReport] {
+        let names = try store.folders(accountID: accountID)
+            .filter { $0.selectable && ($0.role.flatMap(FolderRole.init(rawValue:)).map(roles.contains) ?? false) }
+            .map(\.name)
+        var reports: [FolderReport] = []
+        for name in names { reports.append(try await syncFolder(name)) }
+        return reports
+    }
+
     func stored(_ h: RemoteHeader, mailbox: String) -> StoredMessage {
         var m = StoredMessage(
             accountID: accountID, mailbox: mailbox, uid: Int64(h.uid), messageID: h.messageID,

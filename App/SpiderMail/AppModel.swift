@@ -24,6 +24,13 @@ final class AccountRuntime {
     var folders: [StoredFolder] = []
     var inboxName: String? { folders.first { $0.role == "inbox" }?.name }
     var inboxTask: Task<Void, Never>?
+    /// Polls folders that are not watched with IDLE (Sent), so replies join conversations.
+    var backgroundTask: Task<Void, Never>?
+
+    func stop() {
+        inboxTask?.cancel()
+        backgroundTask?.cancel()
+    }
 
     init(config: AccountConfig, session: SwiftMailIMAPSession, syncer: AccountSyncer) {
         self.config = config
@@ -238,7 +245,7 @@ final class AppModel {
         try await prepareStore()
         guard let store, let ledger else { return }
         if let old = runtimes.removeValue(forKey: config.id) {  // re-adding an account: replace its connection
-            old.inboxTask?.cancel()
+            old.stop()
             await old.session.disconnect()
         }
         status = "Connecting \(config.email)..."
@@ -255,6 +262,7 @@ final class AppModel {
         try await syncer.syncFolderList()
         reloadFolders(of: config.id)
         startInboxWatch(runtime)
+        startBackgroundSync(runtime)
         if selectedFolder == nil {
             selectedFolder = accounts.count > 1 ? .allInboxes : runtime.inboxName.map { .folder(account: config.id, name: $0) }
         } else if selectedFolder == .allInboxes {
@@ -275,7 +283,7 @@ final class AppModel {
     /// queued changes, ledger entries and its Keychain items. Nothing on the server changes.
     func removeAccount(_ config: AccountConfig) async {
         if let runtime = runtimes.removeValue(forKey: config.id) {
-            runtime.inboxTask?.cancel()
+            runtime.stop()
             await runtime.session.disconnect()
         }
         if selectedFolder?.accountID == config.id || (selectedFolder == .allInboxes && accounts.count <= 2) {
@@ -443,6 +451,23 @@ final class AppModel {
                 }
             } catch {
                 self?.report(error, account: runtime.config.email)
+            }
+        }
+    }
+
+    /// Sent is not watched with IDLE (one connection per watched folder); poll it instead, so
+    /// your replies, including ones sent from other devices, join their conversations.
+    static let backgroundSyncInterval: Duration = .seconds(180)
+
+    private func startBackgroundSync(_ runtime: AccountRuntime) {
+        runtime.backgroundTask?.cancel()
+        let syncer = runtime.syncer
+        runtime.backgroundTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let reports = try? await syncer.syncFolders(withRoles: [.sent]), reports.contains(where: { $0.added > 0 || $0.deleted > 0 }) {
+                    self?.reloadMessages()
+                }
+                try? await Task.sleep(for: Self.backgroundSyncInterval)
             }
         }
     }
@@ -881,7 +906,17 @@ final class AppModel {
             do {
                 let result = try await syncer.flushSends()
                 guard let self else { return }
-                if result.sent > 0 { self.status = result.sent == 1 ? "Message sent" : "\(result.sent) messages sent" }
+                if result.sent > 0 {
+                    self.status = result.sent == 1 ? "Message sent" : "\(result.sent) messages sent"
+                    // Pick up the Sent copy (ours, or the one the provider filed) so the reply
+                    // shows in its conversation right away.
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(2))
+                        if (try? await syncer.syncFolders(withRoles: [.sent]))?.contains(where: { $0.added > 0 }) == true {
+                            self?.reloadMessages()
+                        }
+                    }
+                }
                 var problems = result.returnedToDrafts.map { "\"\($0.subject)\" is back in Drafts. \($0.note)" }
                 problems += result.sentCopyFailures
                 if !problems.isEmpty { self.lastError = problems.joined(separator: "\n\n") }

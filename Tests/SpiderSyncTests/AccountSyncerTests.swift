@@ -24,7 +24,8 @@ actor FakeIMAPSession: IMAPSession {
         var f = folders[folder, default: Folder()]
         let uid = f.nextUID
         f.nextUID += 1
-        let header = RemoteHeader(uid: uid, subject: subject, fromName: "Elin", fromAddress: "elin@northwind.example",
+        let header = RemoteHeader(uid: uid, messageID: "<\(folder.lowercased())-\(uid)-\(UUID().uuidString.prefix(6))@fake.example>",
+                                  subject: subject, fromName: "Elin", fromAddress: "elin@northwind.example",
                                   date: Date(timeIntervalSince1970: 1_796_000_000 + Double(uid)), seen: seen)
         let body = html.map { "Content-Type: text/html; charset=utf-8\r\n\r\n\($0)" } ?? "Content-Type: text/plain\r\n\r\nBody of \(subject)"
         let raw = Data("From: Elin <elin@northwind.example>\r\nSubject: \(subject)\r\nMIME-Version: 1.0\r\n\(body)\r\n".utf8)
@@ -32,6 +33,18 @@ actor FakeIMAPSession: IMAPSession {
         folders[folder] = f
         notify(folder)
         return uid
+    }
+
+    /// A reply in `folder` that points at `inReplyTo` (for threading tests).
+    func deliverReply(_ subject: String, to folder: String, inReplyTo: String) {
+        var f = folders[folder, default: Folder()]
+        let uid = f.nextUID
+        f.nextUID += 1
+        let header = RemoteHeader(uid: uid, messageID: "<reply-\(uid)@spider.test>", inReplyTo: inReplyTo, subject: subject,
+                                  fromName: "Me", fromAddress: "me@spider.test", date: Date(), seen: true, references: inReplyTo)
+        f.messages[uid] = (header, Data("Subject: \(subject)\r\n\r\nreply".utf8))
+        folders[folder] = f
+        notify(folder)
     }
 
     func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; notify(folder) }
@@ -282,6 +295,24 @@ actor FakeIMAPSession: IMAPSession {
         #expect(rows.suffix(2).allSatisfy { $0.snippet.isEmpty })
         #expect(rows.allSatisfy { !$0.seen })
         #expect(try await s.prefetchBodies(mailbox: "INBOX", newest: 3) == 0)  // already there
+    }
+
+    @Test func syncingSentThreadsMyReplyIntoTheInboxConversation() async throws {
+        let original = await server.deliver("Q4 print run")
+        await server.createFolder("Sent")
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        // My reply lands in Sent (as a sent copy would), referencing the inbox message.
+        let inboxMessage = try #require(try store.message(accountID: "acct", mailbox: "INBOX", uid: Int64(original)))
+        await server.deliverReply("Re: Q4 print run", to: "Sent", inReplyTo: inboxMessage.messageID!)
+
+        let reports = try await s.syncFolders(withRoles: [.sent])
+        #expect(reports.map(\.folder) == ["Sent"])
+        #expect(reports.first?.added == 1)
+        let thread = try #require(inboxMessage.threadID)
+        #expect(try store.threadMessages(accountID: "acct", threadID: thread).map(\.subject) == ["Q4 print run", "Re: Q4 print run"])
+        #expect(try store.conversations(inFolders: [("acct", "INBOX")]).first?.count == 2)
     }
 
     @Test func deletingMessageDropsItsBody() async throws {
