@@ -22,6 +22,10 @@ struct SpiderMailApp: App {
             NetworkActivityCommand()
         }
 
+        Settings {
+            SettingsView()
+        }
+
         Window("Network Activity", id: "network") {
             NetworkActivityView().environment(model)
         }

@@ -117,15 +117,15 @@ public final class MailStore: Sendable {
 
     /// Full-text search, newest first. `query` is user text; it is turned into an FTS5
     /// prefix query so "invo north" matches "invoice from Northwind".
-    public func search(_ query: String, limit: Int = 50) throws -> [StoredMessage] {
+    public func search(_ query: String, accountID: String? = nil, limit: Int = 50) throws -> [StoredMessage] {
         guard let pattern = FTS5Pattern(matchingAllPrefixesIn: query) else { return [] }
         return try dbQueue.read { db in
             try StoredMessage.fetchAll(db, sql: """
                 SELECT message.* FROM message
                 JOIN message_ft ON message_ft.rowid = message.id AND message_ft MATCH ?
-                WHERE message.hiddenByChange IS NULL
+                WHERE message.hiddenByChange IS NULL AND (? IS NULL OR message.accountID = ?)
                 ORDER BY message.date DESC LIMIT ?
-                """, arguments: [pattern, limit])
+                """, arguments: [pattern, accountID, accountID, limit])
         }
     }
 }

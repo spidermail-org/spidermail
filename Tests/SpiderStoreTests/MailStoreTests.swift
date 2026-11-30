@@ -53,6 +53,16 @@ import Testing
         #expect(try store.search("   ").isEmpty)
     }
 
+    @Test func searchCanBeScopedToOneAccount() throws {
+        let store = try MailStore(path: path, key: .randomStoreKey())
+        var other = sample(9, "Invoice for the other account", from: "Elin", daysAgo: 1)
+        other.accountID = "personal"
+        try store.upsert([sample(1, "Invoice for work", from: "Elin", daysAgo: 2), other])
+        #expect(try store.search("invoice").count == 2)
+        #expect(try store.search("invoice", accountID: "work").map(\.uid) == [1])
+        #expect(try store.search("invoice", accountID: "personal").map(\.uid) == [9])
+    }
+
     @Test func upsertIsIdempotentPerUID() throws {
         let store = try MailStore(path: path, key: .randomStoreKey())
         try store.upsert([sample(7, "Draft v1", from: "Anna", daysAgo: 1)])

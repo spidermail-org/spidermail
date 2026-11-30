@@ -1,14 +1,21 @@
 import SpiderStore
+import SpiderSync
 import SwiftUI
 
 struct MessageListView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("singleKeyShortcuts") private var singleKeyShortcuts = true
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var model = model
         List(model.messages, id: \.id, selection: $model.selection) { message in
-            MessageRow(message: message)
+            MessageRow(message: message, showFolder: model.isSearching)
         }
+        .searchable(text: $model.searchText, placement: .toolbar, prompt: "Search all folders")
+        .searchFocused($searchFocused)
+        .onKeyPress(phases: .down) { press in handleKey(press) }
         .contextMenu(forSelectionType: Int64.self) { ids in
             // Right-clicking a row outside the selection acts on that row alone.
             if !ids.isEmpty {
@@ -28,15 +35,53 @@ struct MessageListView: View {
         }
         .animation(.snappy, value: model.undoOffer)
         .overlay {
-            if model.messages.isEmpty, model.selectedFolder != nil {
+            if model.messages.isEmpty, model.isSearching {
+                ContentUnavailableView.search(text: model.searchText)
+            } else if model.messages.isEmpty, model.selectedFolder != nil {
                 ContentUnavailableView("No Messages", systemImage: "tray")
             }
         }
-        .navigationTitle(model.selectedFolder ?? "Spider Mail")
+        .navigationTitle(model.isSearching ? "Search" : (model.selectedFolder ?? "Spider Mail"))
     }
 }
 
 extension MessageListView {
+    /// Gmail-style single keys. Only reaches here while the list has focus, so typing in a
+    /// text field never triggers them; modified keys (⌘, ⌃, ⌥) are left to the menus.
+    func handleKey(_ press: KeyPress) -> KeyPress.Result {
+        guard singleKeyShortcuts, press.modifiers.isDisjoint(with: [.command, .control, .option]) else { return .ignored }
+        switch press.characters {
+        case "j": move(by: 1)
+        case "k": move(by: -1)
+        case "e": model.archive()
+        case "#": model.trash()
+        case "s": model.toggleFlag()
+        case "I": if !model.selectedMessages.isEmpty { model.perform(.markRead(true)) }
+        case "U": if !model.selectedMessages.isEmpty { model.perform(.markRead(false)) }
+        case "r": compose(.reply)
+        case "a": compose(.replyAll)
+        case "f": compose(.forward)
+        case "c": compose(nil)
+        case "/": searchFocused = true
+        case "z": model.undo()
+        default: return .ignored
+        }
+        return .handled
+    }
+
+    func move(by offset: Int) {
+        let ids = model.messages.compactMap(\.id)
+        guard !ids.isEmpty else { return }
+        let current = model.selectedMessageID.flatMap { ids.firstIndex(of: $0) }
+        let next = current.map { min(max($0 + offset, 0), ids.count - 1) } ?? 0
+        model.selectedMessageID = ids[next]
+    }
+
+    func compose(_ kind: ComposeFactory.Kind?) {
+        if kind != nil, model.selectedMessage == nil { return }
+        Task { if let id = await model.startCompose(kind) { openWindow(id: "compose", value: id) } }
+    }
+
     /// Context-menu actions apply to the row that was right-clicked.
     func act(on ids: Set<Int64>, _ action: () -> Void) {
         model.selection = ids
@@ -69,6 +114,7 @@ struct UndoBar: View {
 
 struct MessageRow: View {
     let message: StoredMessage
+    var showFolder = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -86,8 +132,13 @@ struct MessageRow: View {
                     if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
                     Text(Self.dateText(message.date)).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(message.subject.isEmpty ? "(no subject)" : message.subject)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(message.subject.isEmpty ? "(no subject)" : message.subject).lineLimit(1)
+                    if showFolder {
+                        Text(message.mailbox).font(.caption2).padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(.quaternary, in: .capsule)
+                    }
+                }
                 if !message.snippet.isEmpty {
                     Text(message.snippet).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }

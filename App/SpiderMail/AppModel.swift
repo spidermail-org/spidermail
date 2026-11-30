@@ -147,8 +147,21 @@ final class AppModel {
         return (f.role.flatMap { roles.firstIndex(of: $0) } ?? roles.count, f.name.lowercased())
     }
 
+    // MARK: Search
+
+    /// Full-text search over everything stored locally for this account (all folders).
+    var searchText = "" {
+        didSet { guard searchText != oldValue else { return }; selection = []; reloadMessages() }
+    }
+    var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
+
     private func reloadMessages() {
-        guard let store, let account, let folder = selectedFolder else { messages = []; return }
+        guard let store, let account else { messages = []; return }
+        if isSearching {
+            messages = (try? store.search(searchText, accountID: account.id, limit: 300)) ?? []
+            return
+        }
+        guard let folder = selectedFolder else { messages = []; return }
         messages = (try? store.messages(accountID: account.id, mailbox: folder, limit: 500)) ?? []
         unread[folder] = (try? store.unreadCount(accountID: account.id, mailbox: folder)) ?? 0
     }
@@ -174,6 +187,7 @@ final class AppModel {
     }
 
     private func folderChanged() {
+        searchText = ""
         selectedMessageID = nil
         reloadMessages()
         pushTask?.cancel()
@@ -200,7 +214,9 @@ final class AppModel {
         body = nil
         inlineImages = [:]
         bodyTask?.cancel()
-        guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
+        // A message's own folder, not the sidebar's: search results come from any folder.
+        guard let syncer, let message = selectedMessage else { return }
+        let folder = message.mailbox
         if !message.seen { markReadOnOpen(message, in: folder) }
         bodyTask = Task { [weak self] in
             do {
@@ -275,7 +291,7 @@ final class AppModel {
     // MARK: Actions
 
     struct UndoOffer: Identifiable, Equatable {
-        enum Target: Equatable { case change(UndoTicket), send(SendTicket) }
+        enum Target: Equatable { case changes([UndoTicket]), send(SendTicket) }
         let id = UUID()
         let label: String
         let target: Target
@@ -284,8 +300,13 @@ final class AppModel {
 
     /// In Trash or Junk, Delete means "delete permanently" and needs confirmation.
     var inTrashOrJunk: Bool {
-        let role = folders.first { $0.name == selectedFolder }?.role
-        return role == "trash" || role == "junk"
+        // While searching, the selected messages' own folders decide.
+        let names = isSearching ? Set(selectedMessages.map(\.mailbox)) : Set([selectedFolder].compactMap { $0 })
+        guard !names.isEmpty else { return false }
+        return names.allSatisfy { name in
+            let role = folders.first { $0.name == name }?.role
+            return role == "trash" || role == "junk"
+        }
     }
     var confirmPermanentDelete = false
 
@@ -300,21 +321,26 @@ final class AppModel {
 
     func perform(_ action: MailAction) {
         let targets = selectedMessages
-        guard let syncer, let folder = selectedFolder, !targets.isEmpty else { return }
+        guard let syncer, !targets.isEmpty else { return }
         let hides = action == .archive || action == .trash || action == .deletePermanently
         let next = hides ? neighbour(after: targets) : nil
+        // One queued change per folder (search results can span folders).
+        let byFolder = Dictionary(grouping: targets, by: \.mailbox)
         Task {
             do {
-                let ticket = try await syncer.perform(action, mailbox: folder, uids: targets.map(\.uid))
+                var tickets: [UndoTicket] = []
+                for (folder, messages) in byFolder.sorted(by: { $0.key < $1.key }) {
+                    tickets.append(try await syncer.perform(action, mailbox: folder, uids: messages.map(\.uid)))
+                }
                 if hides { selectedMessageID = next }
                 reloadMessages()
                 if action == .deletePermanently {
                     status = Self.label(for: action, count: targets.count)  // nothing to undo
                 } else {
-                    undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .change(ticket))
+                    undoOffer = UndoOffer(label: Self.label(for: action, count: targets.count), target: .changes(tickets))
                 }
                 // Moves wait out the undo window before they are sent; everything else goes now.
-                scheduleFlush(after: ticket.kind.isMove ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
+                scheduleFlush(after: tickets.contains { $0.kind.isMove } ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
             } catch {
                 report(error)
             }
@@ -324,23 +350,25 @@ final class AppModel {
     func undo() {
         guard let offer = undoOffer, let syncer else { return }
         undoOffer = nil
-        guard case .change(let ticket) = offer.target else {
+        guard case .changes(let tickets) = offer.target else {
             if case .send(let sendTicket) = offer.target { undoSend(sendTicket) }
             return
         }
         Task {
             do {
-                guard try await syncer.undo(ticket) else {
+                var undone: [UndoTicket] = []
+                for ticket in tickets where try await syncer.undo(ticket) { undone.append(ticket) }
+                guard !undone.isEmpty else {
                     status = "Already sent to the server, can't undo"
                     return
                 }
                 reloadMessages()
-                if ticket.kind.isMove, ticket.mailbox == selectedFolder {
-                    selection = Set(messages.filter { ticket.uids.contains($0.uid) }.compactMap(\.id))
-                } else {
-                    scheduleFlush(after: 0)  // the reversing flag change
+                let restored = undone.filter(\.kind.isMove)
+                if !restored.isEmpty {
+                    selection = Set(messages.filter { m in restored.contains { $0.mailbox == m.mailbox && $0.uids.contains(m.uid) } }.compactMap(\.id))
                 }
-                status = "Undone: \(offer.label.lowercased())"
+                if undone.contains(where: { !$0.kind.isMove }) { scheduleFlush(after: 0) }  // reversing flag changes
+                status = undone.count == tickets.count ? "Undone: \(offer.label.lowercased())" : "Partly undone: some changes had already been sent"
             } catch {
                 report(error)
             }
@@ -424,8 +452,8 @@ final class AppModel {
         do {
             var message = ComposeFactory.new(from: account.address)
             if let kind {
-                guard let selected = selectedMessage, let folder = selectedFolder else { return nil }
-                let original = try await syncer.body(mailbox: folder, uid: selected.uid)
+                guard let selected = selectedMessage else { return nil }
+                let original = try await syncer.body(mailbox: selected.mailbox, uid: selected.uid)
                 message = try ComposeFactory.make(kind, original: original.raw, me: account.address)
             }
             let id = try await syncer.saveDraft(message)
