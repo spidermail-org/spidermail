@@ -22,10 +22,10 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     /// Gmail files sent mail into Sent by itself; appending our own copy would duplicate it.
     var serverSavesSentCopy: Bool { imap.host.lowercased().hasSuffix("gmail.com") }
 
-    static let passwordService = "app.spidermail.imap-password"
+    static let passwordService = "com.nihaln.spidermail.imap-password"
     /// OAuth tokens (JSON), same Keychain account as the password would use.
-    static let oauthTokensService = "app.spidermail.oauth-tokens"
-    static let storeKeyService = "app.spidermail.store-key"
+    static let oauthTokensService = "com.nihaln.spidermail.oauth-tokens"
+    static let storeKeyService = "com.nihaln.spidermail.store-key"
 }
 
 /// Where the app keeps its files: Application Support/SpiderMail (inside the sandbox container).

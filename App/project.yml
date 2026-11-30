@@ -2,7 +2,7 @@
 # The .xcodeproj is generated output and is not committed.
 name: SpiderMail
 options:
-  bundleIdPrefix: app.spidermail
+  bundleIdPrefix: com.nihaln
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -27,7 +27,7 @@ targets:
     sources: [SpiderMail]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.spidermail.SpiderMail
+        PRODUCT_BUNDLE_IDENTIFIER: com.nihaln.spidermail
         PRODUCT_NAME: Spider Mail
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Spider Mail
