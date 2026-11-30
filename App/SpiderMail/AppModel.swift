@@ -475,8 +475,9 @@ final class AppModel {
               let syncer = syncer(account.id), let receiving = self.syncer(message.accountID) else { return false }
         do {
             let original = try await receiving.body(mailbox: message.mailbox, uid: message.uid)
-            var reply = try ComposeFactory.make(.reply, original: original.raw, me: account.address)
-            reply.text = text + reply.text
+            var reply = try ComposeFactory.make(.reply, original: original.raw, me: account.address,
+                                                signature: signature(for: account.id))
+            reply.text = text + reply.text  // what you typed, your signature, then the quote
             let ticket = try await syncer.queueSend(reply, fromDraft: nil)
             undoOffer = UndoOffer(label: "Sending reply to \(message.fromName.isEmpty ? message.fromAddress : message.fromName)",
                                   target: .send(ticket, accountID: account.id))
@@ -1190,11 +1191,12 @@ final class AppModel {
     func startCompose(_ kind: ComposeFactory.Kind?) async -> Int64? {
         guard let account = composeAccount, let syncer = syncer(account.id) else { return nil }
         do {
-            var message = ComposeFactory.new(from: account.address)
+            let signature = self.signature(for: account.id)
+            var message = ComposeFactory.new(from: account.address, signature: signature)
             if let kind {
                 guard let selected = selectedMessage else { return nil }
                 let original = try await syncer.body(mailbox: selected.mailbox, uid: selected.uid)
-                message = try ComposeFactory.make(kind, original: original.raw, me: account.address)
+                message = try ComposeFactory.make(kind, original: original.raw, me: account.address, signature: signature)
             }
             let id = try await syncer.saveDraft(message)
             reloadDrafts()
@@ -1203,6 +1205,14 @@ final class AppModel {
             report(error)
             return nil
         }
+    }
+
+    // MARK: Signatures (kept in the encrypted store)
+
+    func signature(for accountID: String) -> String? { try? store?.signature(accountID: accountID) }
+
+    func setSignature(_ text: String, for accountID: String) {
+        do { try store?.setSignature(accountID: accountID, text: text) } catch { report(error) }
     }
 
     func loadDraft(_ id: Int64) async -> (message: OutgoingMessage, note: String?)? {

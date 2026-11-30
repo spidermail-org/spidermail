@@ -94,6 +94,8 @@ public struct RemoteHeader: Sendable, Equatable {
     public var listID: String?
     public var precedence: String?
     public var autoSubmitted: String?
+    /// Whether the message has attachments, from its BODYSTRUCTURE (nil if the server sent none).
+    public var hasAttachment: Bool?
 
     public init(
         uid: UInt32, messageID: String? = nil, inReplyTo: String? = nil, subject: String,
@@ -132,6 +134,22 @@ public struct RemoteFlags: Sendable, Equatable {
     }
 }
 
+/// What IMAP SEARCH can be asked (RFC 3501): text anywhere in the message, sender, read state,
+/// flag. "Has attachment" has no IMAP criterion; it is checked locally on the hits.
+public struct ServerSearch: Sendable, Equatable {
+    public var text: String?
+    public var from: [String] = []
+    public var unseen: Bool?
+    public var flagged = false
+
+    public init(text: String? = nil, from: [String] = [], unseen: Bool? = nil, flagged: Bool = false) {
+        self.text = text; self.from = from; self.unseen = unseen; self.flagged = flagged
+    }
+
+    /// Text and sender narrow a search; read state or flag alone would list most of a mailbox.
+    public var isUseful: Bool { !(text ?? "").isEmpty || !from.isEmpty }
+}
+
 /// One authenticated IMAP connection. Implementations must never mark mail as read
 /// as a side effect of fetching (use BODY.PEEK).
 public protocol IMAPSession: Sendable {
@@ -145,8 +163,8 @@ public protocol IMAPSession: Sendable {
     func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader]
     /// Headers for specific UIDs of the selected folder (scattered, e.g. search hits).
     func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader]
-    /// Server-side search of the selected folder (IMAP SEARCH TEXT: headers and body).
-    func search(text: String) async throws -> [UInt32]
+    /// Server-side search of the selected folder. All given criteria must match.
+    func search(_ criteria: ServerSearch) async throws -> [UInt32]
     /// Flags for every message in a UID range: also tells us which UIDs still exist.
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
     /// CONDSTORE (RFC 7162): flags of messages in a UID range whose modification sequence is

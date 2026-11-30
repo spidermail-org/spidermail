@@ -151,7 +151,7 @@ struct SpiderMailApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView().environment(model)
         }
 
         Window("Network Activity", id: "network") {

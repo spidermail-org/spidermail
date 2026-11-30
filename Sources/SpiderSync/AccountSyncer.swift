@@ -179,8 +179,11 @@ public actor AccountSyncer {
     /// Headers of up to `limit` of the newest hits not stored yet are fetched and stored (bodies
     /// stay on the server until opened). Returns the row IDs of all hits stored here, newest first.
     public func searchServer(_ query: String, limit: Int = 50) async throws -> [Int64] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        let parsed = SearchQuery.parse(query)
+        let text = parsed.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let criteria = ServerSearch(text: text.isEmpty ? nil : text, from: parsed.from,
+                                    unseen: parsed.unread, flagged: parsed.flagged)
+        guard criteria.isUseful else { return [] }
         let folders = try store.folders(accountID: accountID).filter(\.selectable)
         let targets: [StoredFolder]
         if let all = folders.first(where: { $0.role == FolderRole.all.rawValue }) {
@@ -206,7 +209,7 @@ public actor AccountSyncer {
                     folder.uidValidity = Int64(status.uidValidity)
                     try store.saveFolder(folder)
                 }
-                let uids = Array(try await session.search(text: trimmed).sorted(by: >).prefix(limit))
+                let uids = Array(try await session.search(criteria).sorted(by: >).prefix(limit))
                 let known = try store.uids(accountID: accountID, mailbox: folder.name)
                 let missing = uids.filter { !known.contains(Int64($0)) }
                 if !missing.isEmpty {
@@ -223,7 +226,9 @@ public actor AccountSyncer {
         if hits.isEmpty, let first = failures.first, failures.count == targets.count { throw first }
         var rows: [(id: Int64, date: Date)] = []
         for hit in hits {
-            if let m = try store.message(accountID: accountID, mailbox: hit.folder, uid: hit.uid), let id = m.id {
+            // The server cannot filter on attachments; stored state decides that (and re-checks the rest).
+            if let m = try store.message(accountID: accountID, mailbox: hit.folder, uid: hit.uid), let id = m.id,
+               parsed.matchesFilters(m) {
                 rows.append((id, m.date ?? .distantPast))
             }
         }
@@ -251,6 +256,7 @@ public actor AccountSyncer {
         )
         m.listUnsubscribePost = h.listUnsubscribePost
         m.references = h.references
+        m.hasAttachment = h.hasAttachment
         // Your correction for this sender wins over the rules.
         m.category = (try? store.senderCategory(h.fromAddress)) ?? MailClassifier.classify(.init(
             fromAddress: h.fromAddress, subject: h.subject, listUnsubscribe: h.listUnsubscribe != nil,

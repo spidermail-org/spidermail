@@ -39,13 +39,15 @@ actor FakeIMAPSession: IMAPSession {
     private func watchStopped() { stoppedWatches += 1 }
 
     @discardableResult
-    func deliver(_ subject: String, to folder: String = "INBOX", html: String? = nil, seen: Bool = false) -> UInt32 {
+    func deliver(_ subject: String, to folder: String = "INBOX", html: String? = nil, seen: Bool = false,
+                 from: String = "elin@northwind.example", attachment: Bool? = nil) -> UInt32 {
         var f = folders[folder, default: Folder()]
         let uid = f.nextUID
         f.nextUID += 1
         let header = RemoteHeader(uid: uid, messageID: "<\(folder.lowercased())-\(uid)-\(UUID().uuidString.prefix(6))@fake.example>",
-                                  subject: subject, fromName: "Elin", fromAddress: "elin@northwind.example",
+                                  subject: subject, fromName: from == "elin@northwind.example" ? "Elin" : "", fromAddress: from,
                                   date: Date(timeIntervalSince1970: 1_796_000_000 + Double(uid)), seen: seen)
+            .with { $0.hasAttachment = attachment }
         let body = html.map { "Content-Type: text/html; charset=utf-8\r\n\r\n\($0)" } ?? "Content-Type: text/plain\r\n\r\nBody of \(subject)"
         let raw = Data("From: Elin <elin@northwind.example>\r\nSubject: \(subject)\r\nMIME-Version: 1.0\r\n\(body)\r\n".utf8)
         f.messages[uid] = (header, raw)
@@ -124,11 +126,17 @@ actor FakeIMAPSession: IMAPSession {
     }
     private(set) var searchedFolders: [String] = []
     private(set) var headerFetches: [[UInt32]] = []
-    func search(text: String) async throws -> [UInt32] {
+    private(set) var searches: [ServerSearch] = []
+    func search(_ s: ServerSearch) async throws -> [UInt32] {
         searchedFolders.append(selected!)
-        let needle = text.lowercased()
+        searches.append(s)
+        let needle = s.text?.lowercased()
         return current.messages.filter { _, m in
-            m.header.subject.lowercased().contains(needle) || String(decoding: m.raw, as: UTF8.self).lowercased().contains(needle)
+            let textOK = needle.map { m.header.subject.lowercased().contains($0) || String(decoding: m.raw, as: UTF8.self).lowercased().contains($0) } ?? true
+            let fromOK = s.from.allSatisfy { m.header.fromAddress.lowercased().contains($0.lowercased()) || m.header.fromName.lowercased().contains($0.lowercased()) }
+            let seenOK = s.unseen.map { m.header.seen != $0 } ?? true
+            let flagOK = !s.flagged || m.header.flagged
+            return textOK && fromOK && seenOK && flagOK
         }.map(\.key).sorted()
     }
     func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader] {

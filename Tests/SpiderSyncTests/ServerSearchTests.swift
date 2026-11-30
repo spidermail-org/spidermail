@@ -67,4 +67,35 @@ import Testing
         let subjects = try ids.compactMap { id in try store.dbQueue.read { try StoredMessage.fetchOne($0, key: id)?.subject } }
         #expect(subjects == ["Report 10", "Report 9", "Report 8"])
     }
+
+    @Test func filtersGoToTheServerAndAttachmentsAreCheckedHere() async throws {
+        await server.deliver("Invoice 2019", from: "billing@northwind.example", attachment: true)  // 1
+        await server.deliver("Invoice reminder", from: "billing@northwind.example", attachment: false)              // 2
+        await server.deliver("Invoice from someone else", from: "tomas@ride.example", attachment: true)      // 3
+        for i in 4...8 { await server.deliver("Message \(i)") }
+        let s = AccountSyncer(accountID: "acct", store: store, session: server, initialWindow: 2)
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+
+        let ids = try await s.searchServer("invoice from:northwind has:attachment")
+        let sent = try #require(await server.searches.last)
+        #expect(sent == ServerSearch(text: "invoice", from: ["northwind"]))
+        let found = try store.messages(rowIDs: ids).map(\.uid)
+        #expect(found == [1])                       // 2 has no attachment, 3 is from someone else
+
+        #expect(try store.message(accountID: "acct", mailbox: "INBOX", uid: 1)?.hasAttachment == true)
+        #expect(try store.message(accountID: "acct", mailbox: "INBOX", uid: 2)?.hasAttachment == false)
+        #expect(try store.message(accountID: "acct", mailbox: "INBOX", uid: 8)?.hasAttachment == nil)  // server sent no BODYSTRUCTURE
+    }
+
+    @Test func readStateOrFlagAloneDoesNotSearchTheServer() async throws {
+        await server.deliver("x")
+        let s = AccountSyncer(accountID: "acct", store: store, session: server)
+        try await s.syncFolderList()
+        #expect(try await s.searchServer("is:unread").isEmpty)
+        #expect(try await s.searchServer("has:attachment").isEmpty)
+        #expect(await server.searches.isEmpty)
+        _ = try await s.searchServer("from:elin is:unread")
+        #expect(await server.searches == [ServerSearch(from: ["elin"], unseen: true)])
+    }
 }

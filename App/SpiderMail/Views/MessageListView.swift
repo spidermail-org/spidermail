@@ -105,6 +105,7 @@ struct MessageListView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search everything", text: $model.searchText)
                 .textFieldStyle(.plain)
+                .help("Filters: from:name  is:unread  is:read  is:flagged  has:attachment. Combine them with words, e.g. invoice from:northwind has:attachment")
                 .focused($searchFocused)
                 .onSubmit { listFocused = true }
                 .onKeyPress(.escape) {
@@ -321,6 +322,11 @@ struct MessageRow: View {
                     if flagged { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(Theme.flag) }
                     Text(message.subject.isEmpty ? "(no subject)" : message.subject)
                         .font(.system(size: 13, weight: unread ? .medium : .regular)).lineLimit(1)
+                    if message.hasAttachment == true {
+                        Spacer(minLength: 4)
+                        Image(systemName: "paperclip").font(.system(size: 10)).foregroundStyle(.secondary)
+                            .accessibilityLabel("Has attachments")
+                    }
                 }
                 HStack(spacing: 6) {
                     Text(message.snippet.isEmpty ? " " : message.snippet)

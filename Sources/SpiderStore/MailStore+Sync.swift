@@ -271,7 +271,12 @@ extension MailStore {
     // MARK: Bodies
 
     public func saveBody(_ body: StoredBody) throws {
-        try dbQueue.write { db in try body.upsert(db) }
+        try dbQueue.write { db in
+            try body.upsert(db)
+            // The downloaded body is the final word (and fills in mail synced before v11).
+            try db.execute(sql: "UPDATE message SET hasAttachment = ? WHERE id = ?",
+                           arguments: [!body.attachmentNames.isEmpty, body.messageRowID])
+        }
     }
 
     public func body(messageRowID: Int64) throws -> StoredBody? {

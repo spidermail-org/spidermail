@@ -79,29 +79,38 @@ public final class SwiftMailIMAPSession: IMAPSession {
 
     static let headerFields = ["List-Unsubscribe", "List-Unsubscribe-Post", "In-Reply-To", "References",
                                "List-Id", "Precedence", "Auto-Submitted"]
+    /// Envelope, flags, size, plus BODYSTRUCTURE: a few hundred bytes more per message, and it
+    /// says exactly which messages have attachments before any body is downloaded.
+    static let headerOptions: FetchMessageInfoOptions = FetchMessageInfoOptions.slim.union(.bodyStructure)
 
     public func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
         guard messageCount > 0, count > 0 else { return [] }
         let first = SequenceNumber(max(1, messageCount - count + 1))
         let last = SequenceNumber(messageCount)
-        return try await server.fetchMessageInfos(sequenceRange: first...last, options: .slim, headerFields: Self.headerFields)
+        return try await server.fetchMessageInfos(sequenceRange: first...last, options: Self.headerOptions, headerFields: Self.headerFields)
             .compactMap(Self.header)
     }
 
     public func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader] {
-        try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: .slim, headerFields: Self.headerFields)
+        try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: Self.headerOptions, headerFields: Self.headerFields)
             .compactMap(Self.header)
     }
 
     public func fetchHeaders(uidList: [UInt32]) async throws -> [RemoteHeader] {
         guard !uidList.isEmpty else { return [] }
-        return try await server.fetchMessageInfosBulk(using: UIDSet(uidList.map { UID($0) }), options: .slim, headerFields: Self.headerFields)
+        return try await server.fetchMessageInfosBulk(using: UIDSet(uidList.map { UID($0) }), options: Self.headerOptions, headerFields: Self.headerFields)
             .compactMap(Self.header)
     }
 
-    public func search(text: String) async throws -> [UInt32] {
+    public func search(_ s: ServerSearch) async throws -> [UInt32] {
+        var criteria: [SearchCriteria] = []
+        if let text = s.text, !text.isEmpty { criteria.append(.text(text)) }
+        criteria += s.from.map { .from($0) }
+        if let unseen = s.unseen { criteria.append(unseen ? .unseen : .seen) }
+        if s.flagged { criteria.append(.flagged) }
+        guard !criteria.isEmpty else { return [] }
         // Classic SEARCH (every server has it); ESEARCH-based extendedSearch is not universal.
-        let found: UIDSet = try await server.search(criteria: [.text(text)])
+        let found: UIDSet = try await server.search(criteria: criteria)
         return found.toArray().map(\.value)
     }
 
@@ -230,6 +239,7 @@ public final class SwiftMailIMAPSession: IMAPSession {
             h.listID = field("List-Id")
             h.precedence = field("Precedence")
             h.autoSubmitted = field("Auto-Submitted")
+            h.hasAttachment = info.parts.isEmpty ? nil : !Message(header: info, parts: info.parts).attachments.isEmpty
         }
     }
 }

@@ -8,11 +8,25 @@ import SwiftMail
 public enum ComposeFactory {
     public enum Kind: String, Sendable, Codable { case reply, replyAll, forward }
 
-    public static func new(from me: MailAddress) -> OutgoingMessage {
-        OutgoingMessage(from: me)
+    public static func new(from me: MailAddress, signature: String? = nil) -> OutgoingMessage {
+        OutgoingMessage(from: me, text: signatureBlock(signature))
     }
 
-    public static func make(_ kind: Kind, original raw: Data, me: MailAddress) throws -> OutgoingMessage {
+    /// The signature under the space you type in, separated by the standard "-- " line
+    /// (RFC 3676 4.3), which mail clients recognise and can fold away. Empty when there is none.
+    public static func signatureBlock(_ signature: String?) -> String {
+        guard let text = signature?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return "" }
+        return "\n\n-- \n" + text
+    }
+
+    /// Replies and forwards: you type at the top, then your signature, then the quoted message.
+    public static func make(_ kind: Kind, original raw: Data, me: MailAddress, signature: String? = nil) throws -> OutgoingMessage {
+        var message = try make(kind, original: raw, me: me)
+        message.text = signatureBlock(signature) + message.text
+        return message
+    }
+
+    static func make(_ kind: Kind, original raw: Data, me: MailAddress) throws -> OutgoingMessage {
         let original = try EMLParser.parse(raw)
         let h = original.header
         let originalID = h.messageId.map { "\($0)" }
