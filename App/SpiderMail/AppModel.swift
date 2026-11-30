@@ -28,10 +28,13 @@ final class AccountRuntime {
     var inboxTask: Task<Void, Never>?
     /// Polls folders that are not watched with IDLE (Sent), so replies join conversations.
     var backgroundTask: Task<Void, Never>?
+    /// Brings snoozed mail back when it is due (checked every minute while the app runs).
+    var snoozeTask: Task<Void, Never>?
 
     func stop() {
         inboxTask?.cancel()
         backgroundTask?.cancel()
+        snoozeTask?.cancel()
     }
 
     init(config: AccountConfig, session: SwiftMailIMAPSession, syncer: AccountSyncer) {
@@ -266,6 +269,7 @@ final class AppModel {
         debugLog("folders for \(config.email): \(runtime.folders.count), roles: " + runtime.folders.compactMap { f in f.role.map { "\($0)=\(f.name)" } }.joined(separator: ", "))
         startInboxWatch(runtime)
         startBackgroundSync(runtime)
+        startSnoozeWaker(runtime)
         if selectedFolder == nil {
             selectedFolder = accounts.count > 1 ? .allInboxes : runtime.inboxName.map { .folder(account: config.id, name: $0) }
         } else if selectedFolder == .allInboxes {
@@ -542,6 +546,10 @@ final class AppModel {
             unread[.toReply] = rows.count
         case .folder(let account, let name):
             showConversations([(account, name)], tabs: runtimes[account]?.inboxName == name)
+            if name == AccountSyncer.snoozedFolderName {
+                snoozedUntil = Dictionary(((try? store.snoozes(accountID: account)) ?? []).map { ($0.messageID, $0.until) },
+                                          uniquingKeysWith: { a, _ in a })
+            }
             unread[.folder(account: account, name: name)] = (try? store.unreadCount(accountID: account, mailbox: name)) ?? 0
             updateAllInboxesUnread()
         case nil:
@@ -573,6 +581,54 @@ final class AppModel {
                 }
             } catch {
                 self?.report(error, account: runtime.config.email)
+            }
+        }
+    }
+
+    // MARK: Snooze
+
+    /// Snoozes the selected conversations until `date` (moved to Snoozed, back unread then).
+    func snooze(until date: Date, label: String) {
+        let rows = selectedMessages
+        let targets = actionTargets
+        guard !targets.isEmpty else { return }
+        let next = neighbour(after: rows)
+        let groups = Dictionary(grouping: targets) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
+        Task {
+            var undos: [UndoOffer.SnoozeUndo] = []
+            for (key, messages) in groups {
+                guard let syncer = syncer(key.account) else { continue }
+                do {
+                    let ticket = try await syncer.snooze(mailbox: key.mailbox, messages: messages, until: date)
+                    undos.append(.init(ticket: ticket, messageIDs: messages.compactMap(\.messageID)))
+                    scheduleFlush(key.account, after: AccountSyncer.defaultUndoWindow + 0.5)
+                    reloadFolders(of: key.account)  // Snoozed may be new
+                } catch {
+                    report(error)
+                }
+            }
+            guard !undos.isEmpty else { return }
+            selectedMessageID = next
+            reloadMessages()
+            undoOffer = UndoOffer(label: "Snoozed until \(label)", target: .snooze(undos))
+        }
+    }
+
+    /// When each message in the Snoozed folder comes back (for the list), by Message-ID.
+    private(set) var snoozedUntil: [String: Date] = [:]
+
+    private func startSnoozeWaker(_ runtime: AccountRuntime) {
+        let syncer = runtime.syncer
+        let accountID = runtime.config.id
+        runtime.snoozeTask?.cancel()
+        runtime.snoozeTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let woken = try? await syncer.wakeDueSnoozes(), woken > 0, let self {
+                    self.status = woken == 1 ? "A snoozed message is back" : "\(woken) snoozed messages are back"
+                    self.reloadFolders(of: accountID)
+                    self.reloadMessages()
+                }
+                try? await Task.sleep(for: .seconds(60))
             }
         }
     }
@@ -735,7 +791,12 @@ final class AppModel {
     // MARK: Actions
 
     struct UndoOffer: Identifiable, Equatable {
-        enum Target: Equatable { case changes([UndoTicket]), send(SendTicket, accountID: String) }
+        enum Target: Equatable {
+            case changes([UndoTicket])
+            case send(SendTicket, accountID: String)
+            case snooze([SnoozeUndo])
+        }
+        struct SnoozeUndo: Equatable { let ticket: UndoTicket; let messageIDs: [String] }
         let id = UUID()
         let label: String
         let target: Target
@@ -811,6 +872,16 @@ final class AppModel {
         switch offer.target {
         case .send(let ticket, let accountID):
             undoSend(ticket, accountID: accountID)
+        case .snooze(let items):
+            Task {
+                var undone = 0
+                for item in items {
+                    guard let syncer = syncer(item.ticket.accountID) else { continue }
+                    if (try? await syncer.undoSnooze(item.ticket, messageIDs: item.messageIDs)) == true { undone += 1 }
+                }
+                reloadMessages()
+                status = undone == items.count ? "Snooze undone" : "Already moved to Snoozed, can't undo"
+            }
         case .changes(let tickets):
             Task {
                 do {

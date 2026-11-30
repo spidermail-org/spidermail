@@ -107,6 +107,7 @@ public final class MailStore: Sendable {
         registerThreadMigration(&m)  // v7, MailStore+Threads.swift
         registerCategoryMigration(&m) // v8, MailStore+Categories.swift
         registerCorrectionsMigration(&m) // v9, MailStore+Corrections.swift
+        registerSnoozeMigration(&m)   // v10, MailStore+Snooze.swift
         return m
     }
 

@@ -61,6 +61,7 @@ struct ReaderView: View {
                 RoundIconButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
                 RoundIconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
                                 active: m.flagged) { model.toggleFlag() }
+                SnoozeMenu()
                 RoundIconButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
                                 help: m.seen ? "Mark as unread (⇧⌘U)" : "Mark as read (⇧⌘U)") { model.toggleRead() }
                 moreMenu
@@ -375,6 +376,32 @@ struct Bubble: View {
         } ?? ""
         let folder = message.mailbox.uppercased() == "INBOX" ? nil : message.mailbox
         return [when, mine ? "You" : nil, folder].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// The clock button: snooze presets, each showing when it ends.
+struct SnoozeMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            ForEach(SnoozePreset.allCases, id: \.self) { preset in
+                let date = preset.date()
+                Button("\(preset.title) · \(SnoozeMenu.format(date))") { model.snooze(until: date, label: SnoozeMenu.format(date)) }
+            }
+        } label: {
+            Image(systemName: "clock").font(.system(size: 13, weight: .medium))
+                .frame(width: 34, height: 34)
+                .background(Theme.card, in: .circle)
+                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Snooze")
+    }
+
+    static func format(_ date: Date) -> String {
+        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }
 

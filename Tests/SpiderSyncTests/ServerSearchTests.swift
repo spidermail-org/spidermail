@@ -40,7 +40,7 @@ import Testing
     }
 
     @Test func otherAccountsSearchInboxArchiveAndSent() async throws {
-        for f in ["Archive", "Sent", "Trash"] { await server.createFolder(f) }
+        for f in ["Archive", "Sent", "Trash"] { try await server.createFolder(f) }
         await server.deliver("x")
         let s = AccountSyncer(accountID: "acct", store: store, session: server)
         try await s.syncFolderList()
@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func oneFailingFolderDoesNotLoseTheOthers() async throws {
-        await server.createFolder("Sent")
+        try await server.createFolder("Sent")
         await server.deliver("Lease in inbox")
         let s = AccountSyncer(accountID: "acct", store: store, session: server)
         try await s.syncFolderList()

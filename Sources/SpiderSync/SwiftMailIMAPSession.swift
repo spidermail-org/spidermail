@@ -134,6 +134,10 @@ public final class SwiftMailIMAPSession: IMAPSession {
 
     public func supportsUIDPlus() async -> Bool { await server.supportsUIDPlus }
 
+    public func createFolder(_ name: String) async throws {
+        try await server.createMailbox(name)
+    }
+
     public struct NotSupported: Error, CustomStringConvertible {
         public let description: String
     }

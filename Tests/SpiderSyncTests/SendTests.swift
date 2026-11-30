@@ -36,7 +36,7 @@ actor FakeSMTP: SMTPTransport {
     }
 
     func syncer(saveSentCopy: Bool = true) async throws -> AccountSyncer {
-        await imap.createFolder("Sent")
+        try await imap.createFolder("Sent")
         let s = AccountSyncer(accountID: "acct", store: store, session: imap, smtp: smtp, saveSentCopy: saveSentCopy)
         try await s.syncFolderList()
         return s

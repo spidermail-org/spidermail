@@ -128,7 +128,7 @@ actor FakeIMAPSession: IMAPSession {
     private(set) var flagCalls = 0
     private(set) var moveCalls = 0
     func setFailures(flags: Int = 0, moves: Int = 0) { failFlagCalls = flags; failMoveCalls = moves }
-    func createFolder(_ name: String) { folders[name] = folders[name] ?? Folder() }
+    func createFolder(_ name: String) async throws { folders[name] = folders[name] ?? Folder() }
     func subjects(in folder: String) -> [String] { (folders[folder]?.messages.values.map(\.header.subject) ?? []).sorted() }
     func header(_ uid: UInt32, in folder: String = "INBOX") -> RemoteHeader? { folders[folder]?.messages[uid]?.header }
 
@@ -329,7 +329,7 @@ actor FakeIMAPSession: IMAPSession {
 
     @Test func syncingSentThreadsMyReplyIntoTheInboxConversation() async throws {
         let original = await server.deliver("Q4 print run")
-        await server.createFolder("Sent")
+        try await server.createFolder("Sent")
         let s = syncer()
         try await s.syncFolderList()
         _ = try await s.syncFolder("INBOX")

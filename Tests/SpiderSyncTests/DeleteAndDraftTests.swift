@@ -67,7 +67,7 @@ import Testing
     }
 
     func setUp(draftsFolder: Bool = true) async throws -> AccountSyncer {
-        if draftsFolder { await server.createFolder("Drafts") }
+        if draftsFolder { try await server.createFolder("Drafts") }
         let s = AccountSyncer(accountID: "acct", store: store, session: server, smtp: smtp)
         try await s.syncFolderList()
         return s
@@ -115,7 +115,7 @@ import Testing
         let id = try await s.saveDraft(draft("Local only"))
         #expect(try await s.mirrorDraft(id: id) == false)
 
-        await server.createFolder("Drafts")
+        try await server.createFolder("Drafts")
         try await s.syncFolderList()
         await server.setUIDPlus(false)
         #expect(try await s.mirrorDraft(id: id) == false)

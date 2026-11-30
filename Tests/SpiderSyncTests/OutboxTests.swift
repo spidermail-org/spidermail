@@ -18,7 +18,7 @@ import Testing
     /// Delivers `count` messages to INBOX, creates the given folders, syncs everything.
     func setUp(_ count: Int = 3, folders: [String] = ["Archive", "Trash"]) async throws -> AccountSyncer {
         for i in 1...count { await server.deliver("Message \(i)") }
-        for f in folders { await server.createFolder(f) }
+        for f in folders { try await server.createFolder(f) }
         let s = AccountSyncer(accountID: "acct", store: store, session: server)
         try await s.syncFolderList()
         for f in ["INBOX"] + folders { _ = try await s.syncFolder(f) }

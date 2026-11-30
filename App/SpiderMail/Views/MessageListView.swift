@@ -160,6 +160,9 @@ struct MessageListView: View {
     /// Where a row comes from, when the list mixes accounts or folders.
     func tag(for message: StoredMessage) -> (text: String, color: Color)? {
         let color = Theme.accountColor(model.accountIndex(message.accountID))
+        if message.mailbox == AccountSyncer.snoozedFolderName, let id = message.messageID, let until = model.snoozedUntil[id] {
+            return ("until \(SnoozeMenu.format(until))", Theme.flag)
+        }
         let account = model.accountLabel(message.accountID)  // "Alice", "Northwind", or a display name
         if model.isSearching || model.selectedFolder == .flagged {
             return (model.accounts.count > 1 ? "\(account) · \(message.mailbox)" : message.mailbox, color)
@@ -256,6 +259,12 @@ struct MessageListView: View {
         Button("Archive") { act { model.archive() } }
         Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { act { model.trash() } }
         Divider()
+        Menu("Snooze") {
+            ForEach(SnoozePreset.allCases, id: \.self) { preset in
+                let date = preset.date()
+                Button("\(preset.title) · \(SnoozeMenu.format(date))") { act { model.snooze(until: date, label: SnoozeMenu.format(date)) } }
+            }
+        }
         Button(message.flagged ? "Unflag" : "Flag") { act { model.toggleFlag() } }
         Button(message.seen ? "Mark as Unread" : "Mark as Read") { act { model.toggleRead() } }
         if model.selectedFolder == .toReply || message.category == .primary {

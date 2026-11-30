@@ -142,7 +142,8 @@ struct SidebarView: View {
         if isOpen {
             ForEach(model.folders(of: account.id).filter { $0.role != "inbox" }, id: \.name) { folder in
                 let ref = FolderRef.folder(account: account.id, name: folder.name)
-                SidebarRow(icon: .symbol(Self.icon(for: folder.role), .secondary), title: folder.name,
+                SidebarRow(icon: .symbol(folder.name == AccountSyncer.snoozedFolderName ? "clock" : Self.icon(for: folder.role), .secondary),
+                           title: folder.name,
                            count: model.unread[ref] ?? 0, countIsUnread: true, selected: model.selectedFolder == ref, compact: true) {
                     model.selectedFolder = ref
                 }
