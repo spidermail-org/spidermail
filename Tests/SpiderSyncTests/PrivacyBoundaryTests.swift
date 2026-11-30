@@ -28,6 +28,7 @@ import Testing
 final class StubProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var requests: [URLRequest] = []
     nonisolated(unsafe) static var status = 200
+    nonisolated(unsafe) static var responseBody = Data()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -44,7 +45,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         Self.requests.append(r)
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: Self.status, httpVersion: nil, headerFields: [:])!,
                             cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data())
+        client?.urlProtocol(self, didLoad: Self.responseBody)
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -115,12 +116,13 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
 
     /// API -> the only files allowed to use it (each records to the ledger).
     static let allowlist: [String: Set<String>] = [
-        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift"],
+        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift"],
         "IMAPServer(": ["Sources/SpiderSync/SwiftMailIMAPSession.swift"],
         "SMTPServer(": ["Sources/SpiderSync/SwiftMailSMTPTransport.swift"],
         "WKWebView(": ["App/SpiderMail/Views/MessageWebView.swift"],
         "NSWorkspace.shared.open": ["App/SpiderMail/BrowserHandoff.swift"],
-        "NWConnection": [], "NWListener": [], "NWBrowser": [], "CFSocket": [], "CFStream": [],
+        // OAuth.swift: the sign-in redirect receiver, bound to 127.0.0.1 only (inbound, local).
+        "NWConnection": ["Sources/SpiderSync/OAuth.swift"], "NWListener": ["Sources/SpiderSync/OAuth.swift"], "NWBrowser": [], "CFSocket": [], "CFStream": [],
         "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [], "contentsOf: URL(string": [],
     ]
 

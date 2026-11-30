@@ -20,10 +20,22 @@ public final class SwiftMailIMAPSession: IMAPSession {
     /// the ledger before it is opened.
     public static func connect(endpoint: ServerEndpoint, username: String, password: String,
                                ledger: NetworkLedger? = nil, accountID: String? = nil) async throws -> SwiftMailIMAPSession {
+        try await connect(endpoint: endpoint, username: username, credential: .password(password), ledger: ledger, accountID: accountID)
+    }
+
+    public static func connect(endpoint: ServerEndpoint, username: String, credential: MailCredential,
+                               ledger: NetworkLedger? = nil, accountID: String? = nil) async throws -> SwiftMailIMAPSession {
         ledger?.record(.imap, endpoint: endpoint, accountID: accountID, detail: "Sign in and sync")
         let server = IMAPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
         try await server.connect()
-        try await server.login(username: username, password: password)
+        switch credential {
+        case .password(let password):
+            try await server.login(username: username, password: password)
+        case .oauth(let tokens):
+            try await server.authenticateXOAUTH2(email: username, accessToken: try await tokens.accessToken())
+            // Reconnects (including IDLE) fetch a fresh token instead of reusing an expired one.
+            await server.setXOAUTH2AccessTokenProvider(email: username) { try await tokens.accessToken() }
+        }
         return SwiftMailIMAPSession(server: server, endpoint: endpoint, ledger: ledger, accountID: accountID)
     }
 

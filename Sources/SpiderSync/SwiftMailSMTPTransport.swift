@@ -6,14 +6,18 @@ import SwiftMail
 public struct SwiftMailSMTPTransport: SMTPTransport {
     public let endpoint: ServerEndpoint
     public let username: String
-    let password: String
+    let credential: MailCredential
     let ledger: NetworkLedger?
     let accountID: String?
 
     public init(endpoint: ServerEndpoint, username: String, password: String, ledger: NetworkLedger? = nil, accountID: String? = nil) {
+        self.init(endpoint: endpoint, username: username, credential: .password(password), ledger: ledger, accountID: accountID)
+    }
+
+    public init(endpoint: ServerEndpoint, username: String, credential: MailCredential, ledger: NetworkLedger? = nil, accountID: String? = nil) {
         self.endpoint = endpoint
         self.username = username
-        self.password = password
+        self.credential = credential
         self.ledger = ledger
         self.accountID = accountID
     }
@@ -24,7 +28,10 @@ public struct SwiftMailSMTPTransport: SMTPTransport {
         let server = SMTPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
         do {
             try await server.connect()
-            try await server.login(username: username, password: password)
+            switch credential {
+            case .password(let password): try await server.login(username: username, password: password)
+            case .oauth(let tokens): try await server.authenticateXOAUTH2(email: username, accessToken: try await tokens.accessToken())
+            }
             _ = try await server.sendEmail(message.swiftMailEmail)
             try? await server.disconnect()
         } catch let error as SMTPSendError {

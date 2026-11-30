@@ -13,6 +13,7 @@ public final class NetworkLedger: Sendable {
         case imapPush      // the IDLE connection
         case smtp          // sending
         case unsubscribe   // RFC 8058 one-click POST
+        case oauth         // sign-in token exchange and refresh
         case remoteContent // images loaded after "Load Images"
         case browser       // a link handed to the default browser (the browser connects, not us)
     }

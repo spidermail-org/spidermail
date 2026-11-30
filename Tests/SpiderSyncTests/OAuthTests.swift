@@ -1,0 +1,125 @@
+import Foundation
+import Testing
+@testable import SpiderSync
+
+@Suite(.serialized) struct OAuthTests {
+    let provider = OAuthProvider.microsoft(clientID: "test-client-id")
+
+    init() {
+        StubProtocol.requests = []
+        StubProtocol.status = 200
+        StubProtocol.responseBody = Data()
+    }
+
+    func client() -> OAuthClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubProtocol.self]
+        return OAuthClient(provider: provider, ledger: nil, configuration: config)
+    }
+
+    @Test func pkceMatchesRFC7636Example() {
+        #expect(PKCE.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        let v = PKCE().verifier
+        #expect(v.count == 43)
+        #expect(!v.contains("=") && !v.contains("+") && !v.contains("/"))
+    }
+
+    @Test func authorizationURLCarriesPKCEAndScopes() throws {
+        let url = provider.authorizationURL(redirectURI: "http://localhost:51234/", state: "s1", codeChallenge: "ch", loginHint: "a@outlook.com")
+        let items = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        #expect(url.host == "login.microsoftonline.com")
+        #expect(url.path == "/common/oauth2/v2.0/authorize")
+        #expect(items["code_challenge_method"] == "S256")
+        #expect(items["code_challenge"] == "ch")
+        #expect(items["redirect_uri"] == "http://localhost:51234/")
+        #expect(items["scope"] == "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access")
+        #expect(items["login_hint"] == "a@outlook.com")
+        #expect(items["client_secret"] == nil)
+    }
+
+    @Test func redirectParsing() {
+        #expect(LoopbackReceiver.parse(request: "GET /?code=abc&state=s1 HTTP/1.1\r\nHost: localhost\r\n\r\n", expectedState: "s1") == .success("abc"))
+        #expect(LoopbackReceiver.parse(request: "GET /?code=abc&state=evil HTTP/1.1\r\n", expectedState: "s1")
+                == .failure(OAuthError("the response did not match this sign-in (state mismatch)")))
+        #expect(LoopbackReceiver.parse(request: "GET /?error=access_denied&error_description=User%20cancelled HTTP/1.1\r\n", expectedState: "s1")
+                == .failure(OAuthError("User cancelled")))
+        #expect(LoopbackReceiver.parse(request: "GET /favicon.ico HTTP/1.1\r\n", expectedState: "s1") == .failure(OAuthError("not a sign-in redirect")))
+    }
+
+    @Test func loopbackReceiverEndToEnd() async throws {
+        let receiver = try LoopbackReceiver(expectedState: "s1")
+        #expect(receiver.port > 0)
+        #expect(receiver.redirectURI == "http://localhost:\(receiver.port)/")
+        async let code = receiver.waitForCode(timeout: .seconds(10))
+        try await Task.sleep(for: .milliseconds(100))
+        // A stray favicon request must not end the wait; the real redirect must.
+        _ = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(receiver.port)/favicon.ico")!)
+        let (page, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(receiver.port)/?code=the-code&state=s1")!)
+        #expect(try await code == "the-code")
+        #expect(String(decoding: page, as: UTF8.self).contains("Signed in"))
+    }
+
+    @Test func loopbackReceiverRejectsWrongState() async throws {
+        let receiver = try LoopbackReceiver(expectedState: "s1")
+        async let code = receiver.waitForCode(timeout: .seconds(10))
+        try await Task.sleep(for: .milliseconds(100))
+        _ = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(receiver.port)/?code=x&state=forged")!)
+        do {
+            _ = try await code
+            Issue.record("a forged state must not yield a code")
+        } catch {
+            #expect(error is OAuthError)
+        }
+    }
+
+    @Test func exchangeSendsVerifierWithoutSecret() async throws {
+        StubProtocol.responseBody = Data(#"{"access_token":"at1","refresh_token":"rt1","expires_in":3600}"#.utf8)
+        let now = Date()
+        let tokens = try await client().exchange(code: "c", verifier: "v", redirectURI: "http://localhost:1/", now: now)
+        #expect(tokens == OAuthTokens(accessToken: "at1", refreshToken: "rt1", expiresAt: now.addingTimeInterval(3600)))
+        let body = String(decoding: StubProtocol.requests.first?.httpBody ?? Data(), as: UTF8.self)
+        #expect(body.contains("code_verifier=v"))
+        #expect(body.contains("grant_type=authorization_code"))
+        #expect(!body.contains("client_secret"))
+    }
+
+    @Test func errorResponseIsExplained() async throws {
+        StubProtocol.status = 400
+        StubProtocol.responseBody = Data(#"{"error":"invalid_grant","error_description":"AADSTS70008: expired"}"#.utf8)
+        await #expect(throws: OAuthError("Microsoft sign-in failed: AADSTS70008: expired")) {
+            _ = try await client().refresh("old")
+        }
+    }
+
+    @Test func providerRefreshesOnceNearExpiryAndStoresRotatedToken() async throws {
+        StubProtocol.responseBody = Data(#"{"access_token":"at2","refresh_token":"rt2","expires_in":3600}"#.utf8)
+        let saved = SavedTokens()
+        let now = Date()
+        let provider = AccessTokenProvider(
+            tokens: OAuthTokens(accessToken: "at1", refreshToken: "rt1", expiresAt: now.addingTimeInterval(3600)),
+            client: client(), onRefresh: { saved.set($0) })
+
+        #expect(try await provider.accessToken(now: now) == "at1")              // still valid: no request
+        #expect(StubProtocol.requests.isEmpty)
+
+        let soon = now.addingTimeInterval(3600 - 60)                              // inside the 5-minute margin
+        async let a = provider.accessToken(now: soon)
+        async let b = provider.accessToken(now: soon)
+        #expect(try await [a, b] == ["at2", "at2"])
+        #expect(StubProtocol.requests.count == 1)                                 // one refresh for both callers
+        #expect(saved.get()?.refreshToken == "rt2")
+    }
+
+    @Test func refreshKeepsOldRefreshTokenWhenNotRotated() async throws {
+        StubProtocol.responseBody = Data(#"{"access_token":"at2","expires_in":"3600"}"#.utf8)
+        let tokens = try await client().refresh("rt1")
+        #expect(tokens.refreshToken == "rt1")
+    }
+}
+
+final class SavedTokens: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: OAuthTokens?
+    func set(_ t: OAuthTokens) { lock.withLock { value = t } }
+    func get() -> OAuthTokens? { lock.withLock { value } }
+}
