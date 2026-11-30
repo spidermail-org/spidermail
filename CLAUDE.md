@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 spider-mail: a native macOS email client in Swift. Personal project. The wedge is privacy you can verify: open source, zero connections to anything but the user's mail provider, encrypted local store, in-app network ledger. Never add read receipts, telemetry, an account system, or cloud AI on by default. Plan: `docs/mvp-plan.md`; phase findings: `docs/m0-findings.md`; competitor research: `research/`.
 
-M2 (writes) is functionally complete: outbox (read/flag/archive/trash/permanent delete, undo), sending (compose, reply/all, forward, attachments, Undo Send), drafts mirrored to the server, multi-select. M3 done except the update channel (deferred to M5). M4 in progress: search UI, Gmail-style keys and Microsoft sign-in (needs SPIDER_MICROSOFT_CLIENT_ID) are done; multiple accounts with All Inboxes done; remaining: CONDSTORE fast path.
+M2 (writes) is functionally complete: outbox (read/flag/archive/trash/permanent delete, undo), sending (compose, reply/all, forward, attachments, Undo Send), drafts mirrored to the server, multi-select. M3 done except the update channel (deferred to M5). M4 done: search UI, Gmail-style keys, Microsoft sign-in (needs SPIDER_MICROSOFT_CLIENT_ID), multiple accounts with All Inboxes, CONDSTORE fast path. Next is M5.
 
 ## Commands
 ```sh
@@ -76,7 +76,8 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - Corrections: `sender_category` (per lowercased address) overrides `MailClassifier` at insert and re-sorts existing mail; `reply_dismissal` keeps a conversation out of To Reply until its newest message changes.
 - Snooze (`Snooze.swift`, migration `v10-snooze`): moves messages to a server folder "Snoozed" (created on demand) through the outbox with the normal undo window, and records `snooze` rows by Message-ID (UIDs change on move). `wakeDueSnoozes` (app: every 60 s per account, only while running) syncs Snoozed, marks due messages unread and moves them back to their original folder; messages no longer in Snoozed just lose their wake-up. Messages without a Message-ID cannot be snoozed.
 - Archive destination: `\Archive` role, else `\All` (Gmail "All Mail" = archive). Trash: `\Trash`. Roles come from SPECIAL-USE, else `FolderRole.guess(fromName:)`.
-- Still to build: CONDSTORE/QRESYNC fast path; editing server drafts from other devices; all networking through one module so the network ledger cannot be bypassed (M3).
+- CONDSTORE fast path (`syncFolderLocked`): the adapter SELECTs with (CONDSTORE) when advertised; the folder's `highestModSeq` is the checkpoint. Same HIGHESTMODSEQ + UIDNEXT + EXISTS = nothing to do (`FolderReport.check == .unchanged`); otherwise UID FETCH CHANGEDSINCE for flags, and expunges are inferred from the count (last EXISTS + arrivals at/above the last UIDNEXT vs current EXISTS), falling back to one full flags fetch only when they differ. The checkpoint is not advanced while flag changes are queued (their server flags were skipped), and `forgetModSeq` runs when a flag change is rolled back (the server never changed, so CHANGEDSINCE would not report it). GreenMail has no CONDSTORE: the fast path is covered by `CondStoreTests` against the fake; QRESYNC is not used.
+- Still to build: editing server drafts from other devices; all networking through one module so the network ledger cannot be bypassed (M3).
 
 ## Gotchas
 - Minimum is **macOS 15** because SwiftMail / swift-nio-imap require it.

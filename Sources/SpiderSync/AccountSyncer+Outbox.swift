@@ -136,6 +136,9 @@ extension AccountSyncer {
                     let giveUp = change.kind.hidesMessages || change.attempts + 1 >= Self.maxFlagAttempts
                     try store.failChange(change, error: String(describing: error), giveUp: giveUp)
                     if giveUp {
+                        // The server did not change, so CONDSTORE would not report the rolled-back
+                        // messages: check every flag on the re-sync.
+                        try store.forgetModSeq(accountID: accountID, name: change.mailbox)
                         result.rolledBack.append("\(Self.describe(change)) failed: \(error)")
                         resync.insert(change.mailbox)
                     } else {

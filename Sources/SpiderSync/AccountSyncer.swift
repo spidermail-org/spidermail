@@ -8,7 +8,7 @@ import SwiftMail
 /// The store is the only read model for the UI: sync writes to it, views read from it.
 /// M1 scope: folder list, new mail, flag changes, server-side deletions, UIDVALIDITY resets,
 /// on-demand bodies, IDLE push, outbox for local changes (AccountSyncer+Outbox.swift).
-/// Not yet: CONDSTORE/QRESYNC fast paths.
+/// CONDSTORE fast path (see `syncFolderLocked`); QRESYNC is not used.
 ///
 /// IMAP commands act on whichever folder is selected on the connection, and actors are
 /// re-entrant at every `await`. Every operation that talks to the server therefore runs
@@ -47,6 +47,10 @@ public actor AccountSyncer {
         public var flagChanges = 0
         public var deleted = 0
         public var wasReset = false
+        /// How existing messages were checked: every flag, only changes since the CONDSTORE
+        /// checkpoint, or not at all (nothing changed on the server).
+        public var check: Check = .full
+        public enum Check: Sendable, Equatable { case full, changedSince, unchanged }
     }
 
     public enum SyncError: Error, Equatable {
@@ -85,22 +89,50 @@ public actor AccountSyncer {
         }
 
         let local = try store.uids(accountID: accountID, mailbox: name)
-
-        // 1. Reconcile what we already have: flags, and UIDs that vanished on the server.
-        if let low = local.min(), let high = local.max() {
-            let remote = try await session.fetchFlags(uids: UInt32(low)...UInt32(high))
-            let remoteUIDs = Set(remote.map { Int64($0.uid) })
-            report.deleted = try store.deleteMessages(accountID: accountID, mailbox: name, uids: local.subtracting(remoteUIDs))
-            // Messages with a queued flag change keep their local state until the change is sent.
-            let shielded = try store.uidsWithPendingFlagChanges(accountID: accountID, mailbox: name)
-            report.flagChanges = try store.applyFlags(accountID: accountID, mailbox: name, remote
+        // Messages with a queued flag change keep their local state until the change is sent.
+        let shielded = try store.uidsWithPendingFlagChanges(accountID: accountID, mailbox: name)
+        func apply(_ flags: [RemoteFlags]) throws -> Int {
+            try store.applyFlags(accountID: accountID, mailbox: name, flags
                 .filter { !shielded.contains(Int64($0.uid)) }
                 .map { FlagState(uid: Int64($0.uid), seen: $0.seen, flagged: $0.flagged, answered: $0.answered) })
+        }
+        // CONDSTORE: usable when this folder has a checkpoint from a sync with the same UIDVALIDITY
+        // (a reset clears it) and the server still reports modification sequences.
+        let checkpoint = folder.highestModSeq.flatMap { $0 > 0 ? UInt64($0) : nil }
+        let fast: (since: UInt64, now: UInt64, lastNext: Int64)? = {
+            guard let since = checkpoint, let now = status.highestModSeq, let lastNext = folder.uidNext else { return nil }
+            return (since, now, lastNext)
+        }()
+
+        // 1. Flags of what we already have.
+        var needsDeletionCheck = false
+        if let low = local.min(), let high = local.max() {
+            let range = UInt32(low)...UInt32(high)
+            if let fast {
+                if fast.now == fast.since && Int64(status.uidNext) == fast.lastNext && Int64(status.messageCount) == folder.messageCount {
+                    // Same HIGHESTMODSEQ, UIDNEXT and message count: nothing was added, changed or removed.
+                    report.check = .unchanged
+                } else {
+                    report.check = .changedSince
+                    if fast.now != fast.since {
+                        report.flagChanges = try apply(try await session.fetchFlags(uids: range, changedSince: fast.since))
+                    }
+                    needsDeletionCheck = true  // decided after new mail is counted (step 3)
+                }
+            } else {
+                // Without CONDSTORE: one flags fetch, which also tells us which UIDs still exist.
+                let remote = try await session.fetchFlags(uids: range)
+                let remoteUIDs = Set(remote.map { Int64($0.uid) })
+                report.deleted = try store.deleteMessages(accountID: accountID, mailbox: name, uids: local.subtracting(remoteUIDs))
+                report.flagChanges = try apply(remote)
+            }
         }
 
         // 2. New mail: everything above the highest UID we hold, or the newest window on first sync.
         let headers: [RemoteHeader]
-        if let high = local.max() {
+        if report.check == .unchanged {
+            headers = []
+        } else if let high = local.max() {
             let from = UInt32(high) + 1
             // uidNext == 0 means the server did not report it; ask for everything above `from`.
             let to = status.uidNext == 0 ? UInt32.max : status.uidNext &- 1
@@ -112,9 +144,22 @@ public actor AccountSyncer {
         try store.upsertThreaded(fresh.map { stored($0, mailbox: name) })
         report.added = fresh.count
 
+        // 3. CONDSTORE does not report expunges. The message count does: last count + arrivals
+        // (UIDs at or above the last UIDNEXT) - current count = messages removed since then.
+        if needsDeletionCheck, let fast, let low = local.min(), let high = local.max() {
+            let arrivals = headers.filter { Int64($0.uid) >= fast.lastNext }.count
+            if folder.messageCount + Int64(arrivals) != Int64(status.messageCount) {
+                let remoteUIDs = Set(try await session.fetchFlags(uids: UInt32(low)...UInt32(high)).map { Int64($0.uid) })
+                report.deleted = try store.deleteMessages(accountID: accountID, mailbox: name, uids: local.subtracting(remoteUIDs))
+            }
+        }
+
         folder.uidValidity = Int64(status.uidValidity)
         folder.uidNext = Int64(status.uidNext)
-        folder.highestModSeq = status.highestModSeq.map { Int64(clamping: $0) }
+        // While flag changes are queued, their server flags were skipped above; keep the old
+        // checkpoint so the next sync asks for those changes again.
+        let newCheckpoint = status.highestModSeq.map { Int64(clamping: $0) }
+        folder.highestModSeq = shielded.isEmpty ? newCheckpoint : (fast != nil ? folder.highestModSeq : nil)
         folder.messageCount = Int64(status.messageCount)
         folder.lastSyncedAt = Date()
         try store.saveFolder(folder)

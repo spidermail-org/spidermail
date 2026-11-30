@@ -185,6 +185,16 @@ extension MailStore {
         }
     }
 
+    /// Forgets a folder's CONDSTORE checkpoint, so its next sync checks every flag again. Used
+    /// when local flags may disagree with the server without the server having changed
+    /// (a flag change that was given up and rolled back).
+    public func forgetModSeq(accountID: String, name: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE folder SET highestModSeq = NULL WHERE accountID = ? AND name = ?",
+                           arguments: [accountID, name])
+        }
+    }
+
     // MARK: Messages
 
     public func uids(accountID: String, mailbox: String) throws -> Set<Int64> {

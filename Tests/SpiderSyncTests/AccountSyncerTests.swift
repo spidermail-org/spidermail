@@ -9,7 +9,26 @@ actor FakeIMAPSession: IMAPSession {
         var uidValidity: UInt32 = 1
         var nextUID: UInt32 = 1
         var messages: [UInt32: (header: RemoteHeader, raw: Data)] = [:]
+        /// CONDSTORE state: the folder's HIGHESTMODSEQ and each message's MODSEQ.
+        var highestModSeq: UInt64 = 1
+        var modSeqs: [UInt32: UInt64] = [:]
     }
+    /// Whether SELECT reports HIGHESTMODSEQ (off: like GreenMail, no CONDSTORE).
+    var condStore = false
+    func setCondStore(_ on: Bool) { condStore = on }
+    private(set) var fullFlagFetches = 0
+    private(set) var changedSinceFetches = 0
+    /// Every mutation bumps HIGHESTMODSEQ; flag changes and new messages also stamp the message.
+    private func touch(_ folder: String, _ uids: [UInt32] = []) {
+        guard folders[folder] != nil else { return }
+        for uid in uids {
+            folders[folder]!.highestModSeq += 1
+            folders[folder]!.modSeqs[uid] = folders[folder]!.highestModSeq
+        }
+        if uids.isEmpty { folders[folder]!.highestModSeq += 1 }
+    }
+    /// Removes a message without bumping HIGHESTMODSEQ (CONDSTORE does not promise expunges do).
+    func expungeQuietly(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil }
     var folders: [String: Folder] = ["INBOX": Folder()]
     var selected: String?
     private(set) var rawFetches = 0
@@ -31,6 +50,7 @@ actor FakeIMAPSession: IMAPSession {
         let raw = Data("From: Elin <elin@northwind.example>\r\nSubject: \(subject)\r\nMIME-Version: 1.0\r\n\(body)\r\n".utf8)
         f.messages[uid] = (header, raw)
         folders[folder] = f
+        touch(folder, [uid])
         notify(folder)
         return uid
     }
@@ -44,13 +64,15 @@ actor FakeIMAPSession: IMAPSession {
                                   fromName: "Me", fromAddress: "me@spider.test", date: Date(), seen: true, references: inReplyTo)
         f.messages[uid] = (header, Data("Subject: \(subject)\r\n\r\nreply".utf8))
         folders[folder] = f
+        touch(folder, [uid])
         notify(folder)
     }
 
     func removeFolder(_ name: String) { folders[name] = nil }
 
-    func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; notify(folder) }
-    func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil; notify(folder) }
+    func setSeen(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.seen = true; touch(folder, [uid]); notify(folder) }
+    func setFlagged(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid]?.header.flagged = true; touch(folder, [uid]); notify(folder) }
+    func expunge(_ uid: UInt32, in folder: String = "INBOX") { folders[folder]?.messages[uid] = nil; touch(folder); notify(folder) }
 
     /// Simulates a server that renumbers a folder (new UIDVALIDITY, UIDs restart at 1).
     func renumber(_ folder: String = "INBOX") {
@@ -91,7 +113,7 @@ actor FakeIMAPSession: IMAPSession {
         selected = folder
         if let selectDelay { try await Task.sleep(for: selectDelay) }
         guard let f = folders[folder] else { throw InjectedFailure() }  // like "NO SELECT failed. No such mailbox"
-        return FolderStatus(uidValidity: f.uidValidity, uidNext: f.nextUID, messageCount: f.messages.count, highestModSeq: nil)
+        return FolderStatus(uidValidity: f.uidValidity, uidNext: f.nextUID, messageCount: f.messages.count, highestModSeq: condStore ? f.highestModSeq : nil)
     }
     var current: Folder { folders[selected!]! }
     func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
@@ -114,8 +136,17 @@ actor FakeIMAPSession: IMAPSession {
         return uidList.compactMap { current.messages[$0]?.header }
     }
 
+    func fetchFlags(uids: ClosedRange<UInt32>, changedSince: UInt64) async throws -> [RemoteFlags] {
+        precondition(condStore, "CHANGEDSINCE without CONDSTORE")
+        changedSinceFetches += 1
+        let f = current
+        return f.messages.filter { uids.contains($0.key) && (f.modSeqs[$0.key] ?? 0) > changedSince }
+            .map(\.value.header).sorted { $0.uid < $1.uid }
+            .map { RemoteFlags(uid: $0.uid, seen: $0.seen, flagged: $0.flagged, answered: $0.answered) }
+    }
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
-        try await fetchHeaders(uids: uids).map { RemoteFlags(uid: $0.uid, seen: $0.seen, flagged: $0.flagged, answered: $0.answered) }
+        fullFlagFetches += 1
+        return try await fetchHeaders(uids: uids).map { RemoteFlags(uid: $0.uid, seen: $0.seen, flagged: $0.flagged, answered: $0.answered) }
     }
     func fetchRawMessage(uid: UInt32) async throws -> Data {
         rawFetches += 1
@@ -141,6 +172,7 @@ actor FakeIMAPSession: IMAPSession {
             case .flagged: folders[selected!]?.messages[uid]?.header.flagged = value
             }
         }
+        touch(selected!, uids)
         notify(selected!)
     }
 
@@ -155,7 +187,9 @@ actor FakeIMAPSession: IMAPSession {
             folders[folder]!.nextUID += 1
             m.header.uid = newUID
             folders[folder]!.messages[newUID] = m
+            touch(folder, [newUID])
         }
+        touch(source)
         notify(source)
         notify(folder)
     }
@@ -169,6 +203,7 @@ actor FakeIMAPSession: IMAPSession {
     func deletePermanently(uids: [UInt32]) async throws {
         if failDeleteCalls > 0 { failDeleteCalls -= 1; throw InjectedFailure() }
         for uid in uids { folders[selected!]?.messages[uid] = nil }
+        touch(selected!)
         notify(selected!)
     }
 
@@ -179,6 +214,7 @@ actor FakeIMAPSession: IMAPSession {
         let header = RemoteHeader(uid: uid, messageID: message.messageID, subject: message.subject,
                                   fromName: message.from.name ?? "", fromAddress: message.from.address, date: Date(), seen: true)
         folders[folder]!.messages[uid] = (header, Data())
+        touch(folder, [uid])
         notify(folder)
         return uidPlus ? uid : nil
     }

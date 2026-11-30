@@ -63,7 +63,12 @@ public final class SwiftMailIMAPSession: IMAPSession {
     }
 
     public func select(_ folder: String) async throws -> FolderStatus {
-        let s = try await server.selectMailbox(folder)
+        // SELECT (CONDSTORE) where supported, so the server reports HIGHESTMODSEQ and sync can
+        // ask only for what changed since the last checkpoint.
+        let hasCondStore = await server.supportsCondStore
+        let hasQResync = await server.supportsQResync
+        let condStore = hasCondStore || hasQResync
+        let s = try await server.selectMailbox(folder, enablingCondStore: condStore)
         return FolderStatus(
             uidValidity: s.uidValidity.value,
             uidNext: s.uidNext.value,
@@ -111,6 +116,12 @@ public final class SwiftMailIMAPSession: IMAPSession {
                     answered: info.flags.contains(.answered)
                 )
             }
+    }
+
+    public func fetchFlags(uids: ClosedRange<UInt32>, changedSince: UInt64) async throws -> [RemoteFlags] {
+        try await server.fetchFlagsChangedSince(UIDSet(UID(uids.lowerBound)...UID(uids.upperBound)), modificationSequence: changedSince)
+            .map { RemoteFlags(uid: $0.uid.value, seen: $0.flags.contains(.seen),
+                               flagged: $0.flags.contains(.flagged), answered: $0.flags.contains(.answered)) }
     }
 
     public func fetchRawMessage(uid: UInt32) async throws -> Data {

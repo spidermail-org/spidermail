@@ -591,6 +591,7 @@ final class AppModel {
             do {
                 for try await report in syncer.push(folder: inbox) {
                     guard let self, let store = self.store else { return }
+                    self.debugLog("inbox sync \(runtime.config.email): check=\(report.check) added=\(report.added) flags=\(report.flagChanges) deleted=\(report.deleted)")
                     self.unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
                     self.updateAllInboxesUnread()
                     if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.selectedFolder == .flagged

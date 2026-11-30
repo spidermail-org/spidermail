@@ -136,7 +136,8 @@ public struct RemoteFlags: Sendable, Equatable {
 /// as a side effect of fetching (use BODY.PEEK).
 public protocol IMAPSession: Sendable {
     func listFolders() async throws -> [RemoteFolder]
-    /// Selects a folder (read-write) and reports its state; later calls act on it.
+    /// Selects a folder (read-write) and reports its state; later calls act on it. Servers
+    /// with CONDSTORE report `highestModSeq` (adapters must enable it on the SELECT).
     func select(_ folder: String) async throws -> FolderStatus
     /// Headers for the newest `count` messages of the selected folder.
     func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader]
@@ -148,6 +149,10 @@ public protocol IMAPSession: Sendable {
     func search(text: String) async throws -> [UInt32]
     /// Flags for every message in a UID range: also tells us which UIDs still exist.
     func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags]
+    /// CONDSTORE (RFC 7162): flags of messages in a UID range whose modification sequence is
+    /// above `changedSince`. Expunged messages are not reported. Only call this when `select`
+    /// reported a `highestModSeq`.
+    func fetchFlags(uids: ClosedRange<UInt32>, changedSince: UInt64) async throws -> [RemoteFlags]
     /// Full RFC 822 source of one message, without setting \Seen.
     func fetchRawMessage(uid: UInt32) async throws -> Data
     /// Sets or clears a flag on messages in the selected folder. Idempotent, safe to retry.
