@@ -141,6 +141,8 @@ public protocol IMAPSession: Sendable {
     /// Moves messages from the selected folder. NOT idempotent: a failure may leave the move
     /// partly done, so callers must not retry blindly.
     func move(uids: [UInt32], to folder: String) async throws
+    /// Stores a copy of a sent message (marked read) in `folder`, normally the Sent folder.
+    func appendSentCopy(_ message: OutgoingMessage, to folder: String) async throws
     /// Push notifications for one folder (IMAP IDLE on a separate connection). The stream
     /// yields a bare "something changed" signal; the caller re-syncs to find out what.
     func watch(folder: String) async throws -> FolderWatch

@@ -60,6 +60,7 @@ actor FakeIMAPSession: IMAPSession {
             case "Archive": .archive
             case "[Gmail]/All Mail": .all
             case "Trash": .trash
+            case "Sent": .sent
             default: nil
             }
             return RemoteFolder(name: name, role: role, selectable: true)
@@ -126,6 +127,12 @@ actor FakeIMAPSession: IMAPSession {
         }
         notify(source)
         notify(folder)
+    }
+
+    private(set) var sentCopies: [(folder: String, message: OutgoingMessage)] = []
+    func appendSentCopy(_ message: OutgoingMessage, to folder: String) async throws {
+        guard folders[folder] != nil else { throw InjectedFailure() }
+        sentCopies.append((folder, message))
     }
 
     func watch(folder: String) async throws -> FolderWatch {

@@ -20,19 +20,25 @@ public actor AccountSyncer {
     let session: any IMAPSession
     let pipeline: MailHTMLPipeline
     let initialWindow: Int
+    let smtp: (any SMTPTransport)?
+    /// False for providers that file sent mail themselves (Gmail), to avoid a second copy.
+    let saveSentCopy: Bool
     private var selectedFolder: String?
     private var sessionBusy = false
     private var sessionWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
         accountID: String, store: MailStore, session: any IMAPSession,
-        pipeline: MailHTMLPipeline = MailHTMLPipeline(), initialWindow: Int = 200
+        pipeline: MailHTMLPipeline = MailHTMLPipeline(), initialWindow: Int = 200,
+        smtp: (any SMTPTransport)? = nil, saveSentCopy: Bool = true
     ) {
         self.accountID = accountID
         self.store = store
         self.session = session
         self.pipeline = pipeline
         self.initialWindow = initialWindow
+        self.smtp = smtp
+        self.saveSentCopy = saveSentCopy
     }
 
     public struct FolderReport: Sendable, Equatable {

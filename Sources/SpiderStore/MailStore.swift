@@ -95,6 +95,7 @@ public final class MailStore: Sendable {
         }
         registerSyncMigration(&m)    // v2, MailStore+Sync.swift
         registerOutboxMigration(&m)  // v3, MailStore+Outbox.swift
+        registerSendMigration(&m)    // v4, MailStore+Send.swift
         return m
     }
 

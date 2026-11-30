@@ -1,0 +1,77 @@
+import Foundation
+import SwiftMail
+
+/// `SMTPTransport` on SwiftMail's `SMTPServer`: one connection per send (simple, and a send is
+/// rare compared to reading). Maps SwiftMail's retry classification onto `SendFailure`.
+public struct SwiftMailSMTPTransport: SMTPTransport {
+    public let endpoint: ServerEndpoint
+    public let username: String
+    let password: String
+
+    public init(endpoint: ServerEndpoint, username: String, password: String) {
+        self.endpoint = endpoint
+        self.username = username
+        self.password = password
+    }
+
+    public func send(_ message: OutgoingMessage) async throws {
+        let server = SMTPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
+        do {
+            try await server.connect()
+            try await server.login(username: username, password: password)
+            _ = try await server.sendEmail(message.swiftMailEmail)
+            try? await server.disconnect()
+        } catch let error as SMTPSendError {
+            try? await server.disconnect()
+            switch error.retryDisposition {
+            case .retryable: throw SendFailure.retryable(error.description)
+            case .permanent: throw SendFailure.permanent(error.description)
+            case .unsafeToRetry: throw SendFailure.unsafeToRetry(error.description)
+            }
+        } catch let error as SMTPError {
+            // Before the mail transaction started: nothing was sent.
+            try? await server.disconnect()
+            switch error {
+            case .authenticationFailed, .invalidEmailAddress, .messageTooLarge:
+                throw SendFailure.permanent(error.localizedDescription)
+            default:
+                throw SendFailure.retryable(error.localizedDescription)
+            }
+        } catch is CancellationError {
+            try? await server.disconnect()
+            throw CancellationError()
+        } catch {
+            try? await server.disconnect()
+            throw SendFailure.retryable(String(describing: error))
+        }
+    }
+}
+
+extension OutgoingMessage {
+    /// The SwiftMail model of this message, used for both SMTP and the Sent copy so both carry
+    /// the same Message-ID and threading headers.
+    var swiftMailEmail: Email {
+        var headers: [String: String] = [:]
+        if let inReplyTo { headers["In-Reply-To"] = inReplyTo }
+        if !references.isEmpty { headers["References"] = references.joined(separator: " ") }
+        var email = Email(
+            sender: from.swiftMail,
+            recipients: to.map(\.swiftMail),
+            ccRecipients: cc.map(\.swiftMail),
+            bccRecipients: bcc.map(\.swiftMail),
+            subject: subject,
+            textBody: text,
+            htmlBody: nil,
+            attachments: attachments.isEmpty ? nil : attachments.map {
+                Attachment(filename: $0.filename, mimeType: $0.mimeType, data: $0.data)
+            }
+        )
+        email.additionalHeaders = headers.isEmpty ? nil : headers
+        email.messageID = MessageID(messageID)
+        return email
+    }
+}
+
+extension MailAddress {
+    var swiftMail: EmailAddress { EmailAddress(name: name, address: address) }
+}

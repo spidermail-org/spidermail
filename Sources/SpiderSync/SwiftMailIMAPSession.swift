@@ -96,6 +96,11 @@ public final class SwiftMailIMAPSession: IMAPSession {
         try await server.move(messages: UIDSet(uids.map { UID($0) }), to: folder)
     }
 
+    public func appendSentCopy(_ message: OutgoingMessage, to folder: String) async throws {
+        // Same Email model as the SMTP send; SwiftMail keeps the Bcc header in the stored copy.
+        try await server.append(email: message.swiftMailEmail, to: folder, flags: [.seen])
+    }
+
     public func watch(folder: String) async throws -> FolderWatch {
         // SwiftMail runs IDLE on its own connection, renews it and reconnects with backoff.
         let idle = try await server.idle(on: folder)

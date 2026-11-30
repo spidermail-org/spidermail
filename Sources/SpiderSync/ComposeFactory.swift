@@ -1,0 +1,115 @@
+import Foundation
+import SpiderPrivacy
+import SwiftMail
+
+/// Builds new messages, replies and forwards. Replies and forwards are made from the
+/// original's raw source (kept in the encrypted store), so recipients, threading headers
+/// and quoted text come from the message itself.
+public enum ComposeFactory {
+    public enum Kind: String, Sendable, Codable { case reply, replyAll, forward }
+
+    public static func new(from me: MailAddress) -> OutgoingMessage {
+        OutgoingMessage(from: me)
+    }
+
+    public static func make(_ kind: Kind, original raw: Data, me: MailAddress) throws -> OutgoingMessage {
+        let original = try EMLParser.parse(raw)
+        let h = original.header
+        let originalID = h.messageId.map { "\($0)" }
+        let body = original.textBody ?? original.htmlBody.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        let fromList = addresses(h.fromAddresses)
+        let sender = fromList.first
+
+        switch kind {
+        case .reply, .replyAll:
+            let iAmTheSender = sender.map { same($0, me) } ?? false
+            // Reply-To wins; replying to my own message goes to its original recipients.
+            var to = iAmTheSender ? addresses(h.toAddresses) : (addresses(h.replyToAddresses).nonEmpty ?? fromList)
+            var cc: [MailAddress] = []
+            if kind == .replyAll {
+                to += addresses(h.toAddresses)
+                cc = addresses(h.ccAddresses)
+            }
+            to = unique(to, excluding: [me])
+            cc = unique(cc, excluding: [me] + to)
+            // A note to self (I sent it, only to me): reply to myself rather than to nobody.
+            if to.isEmpty, cc.isEmpty { to = iAmTheSender ? [me] : fromList }
+            return OutgoingMessage(
+                from: me, to: to, cc: cc,
+                subject: prefixed("Re:", h.subject ?? ""),
+                text: "\n\n" + quote(body, from: sender, date: h.date),
+                inReplyTo: originalID,
+                references: ((h.references ?? []).map { "\($0)" } + [originalID].compactMap { $0 }).uniqued()
+            )
+
+        case .forward:
+            var header = "---------- Forwarded message ----------\n"
+            if let sender { header += "From: \(sender.display)\n" }
+            if let date = h.date { header += "Date: \(date.formatted(date: .complete, time: .shortened))\n" }
+            header += "Subject: \(h.subject ?? "")\n"
+            let to = addresses(h.toAddresses)
+            if !to.isEmpty { header += "To: \(MailAddress.formatList(to))\n" }
+            let attachments: [OutgoingAttachment] = original.attachments.compactMap { part in
+                guard let data = part.decodedData() else { return nil }
+                let isMessage = part.contentType.lowercased() == "message/rfc822"
+                let name = part.filename ?? (isMessage ? "forwarded.eml" : part.suggestedFilename)
+                return OutgoingAttachment(filename: name, mimeType: part.contentType, data: data)
+            }
+            return OutgoingMessage(
+                from: me,
+                subject: prefixed("Fwd:", h.subject ?? ""),
+                text: "\n\n" + header + "\n" + body,
+                attachments: attachments,
+                references: [originalID].compactMap { $0 }
+            )
+        }
+    }
+
+    /// "Re: Hello" stays "Re: Hello"; "RE: Hello" and "Aw: Hello" are not doubled either.
+    static func prefixed(_ prefix: String, _ subject: String) -> String {
+        let trimmed = subject.trimmingCharacters(in: .whitespaces)
+        let known = prefix == "Re:" ? ["re:", "aw:", "sv:", "antw:"] : ["fwd:", "fw:", "wg:"]
+        if known.contains(where: { trimmed.lowercased().hasPrefix($0) }) { return trimmed }
+        return trimmed.isEmpty ? prefix : "\(prefix) \(trimmed)"
+    }
+
+    static func quote(_ text: String, from sender: MailAddress?, date: Date?) -> String {
+        let who = sender?.name ?? sender?.address ?? "Someone"
+        let when = date.map { "On \($0.formatted(date: .abbreviated, time: .shortened)), " } ?? ""
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.isEmpty ? ">" : "> \($0)" }
+        return "\(when)\(who) wrote:\n" + lines.joined(separator: "\n")
+    }
+
+    static func addresses(_ entries: [AddressListEntry]) -> [MailAddress] {
+        entries.flatMap { entry -> [MailAddress] in
+            switch entry {
+            case .mailbox(let a): [MailAddress(name: a.name, address: a.address)]
+            case .group(_, let members): members.map { MailAddress(name: $0.name, address: $0.address) }
+            case .invalid: []
+            }
+        }
+    }
+
+    static func same(_ a: MailAddress, _ b: MailAddress) -> Bool {
+        a.address.caseInsensitiveCompare(b.address) == .orderedSame
+    }
+
+    static func unique(_ list: [MailAddress], excluding: [MailAddress]) -> [MailAddress] {
+        var seen = Set(excluding.map { $0.address.lowercased() })
+        return list.filter { seen.insert($0.address.lowercased()).inserted }
+    }
+}
+
+extension Array {
+    var nonEmpty: Self? { isEmpty ? nil : self }
+}
+
+extension Array where Element: Hashable {
+    func uniqued() -> [Element] {
+        var seen = Set<Element>()
+        return filter { seen.insert($0).inserted }
+    }
+}
