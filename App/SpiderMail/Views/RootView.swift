@@ -15,6 +15,30 @@ struct RootView: View {
             ReaderView()
         }
         .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                let message = model.selectedMessage
+                Button { model.archive() } label: { Label("Archive", systemImage: "archivebox") }
+                    .keyboardShortcut("a", modifiers: [.control, .command])
+                    .help("Archive (⌃⌘A)")
+                    .disabled(message == nil)
+                Button { model.trash() } label: { Label("Trash", systemImage: "trash") }
+                    .keyboardShortcut(.delete, modifiers: [])
+                    .help("Move to Trash (Delete)")
+                    .disabled(message == nil)
+                Button { model.toggleFlag() } label: {
+                    Label(message?.flagged == true ? "Unflag" : "Flag", systemImage: message?.flagged == true ? "flag.slash" : "flag")
+                }
+                .keyboardShortcut("l", modifiers: [.shift, .command])
+                .help("Flag (⇧⌘L)")
+                .disabled(message == nil)
+                Button { model.toggleRead() } label: {
+                    Label(message?.seen == false ? "Mark as Read" : "Mark as Unread",
+                          systemImage: message?.seen == false ? "envelope.open" : "envelope.badge")
+                }
+                .keyboardShortcut("u", modifiers: [.shift, .command])
+                .help("Mark as Read/Unread (⇧⌘U)")
+                .disabled(message == nil)
+            }
             ToolbarItem(placement: .status) {
                 if !model.status.isEmpty {
                     Text(model.status).font(.callout).foregroundStyle(.secondary).fixedSize()

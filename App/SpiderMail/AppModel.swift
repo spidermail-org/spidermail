@@ -5,7 +5,8 @@ import SpiderStore
 import SpiderSync
 
 /// App state. The encrypted store is the only source for what views show; sync writes to it
-/// and the model re-reads after each sync. M1 is read-only: nothing is changed on the server.
+/// and the model re-reads after each sync. User actions go through the syncer's outbox:
+/// applied locally at once, sent to the server in the background, undoable.
 @MainActor @Observable
 final class AppModel {
     private(set) var account: AccountConfig?
@@ -86,6 +87,7 @@ final class AppModel {
         inboxName = folders.first { $0.role == "inbox" }?.name
         startInboxWatch()
         selectedFolder = inboxName ?? folders.first?.name
+        scheduleFlush(after: 0)  // send anything left queued from a previous run
     }
 
     private func openStore() throws -> MailStore {
@@ -171,6 +173,7 @@ final class AppModel {
         inlineImages = [:]
         bodyTask?.cancel()
         guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
+        if !message.seen { markReadOnOpen(message, in: folder) }
         bodyTask = Task { [weak self] in
             do {
                 let body = try await syncer.body(mailbox: folder, uid: message.uid)
@@ -191,6 +194,113 @@ final class AppModel {
                                                        pipeline: MailHTMLPipeline(), allowRemoteContent: true)
         else { return }
         body = rendered
+    }
+
+    // MARK: Actions
+
+    struct UndoOffer: Identifiable, Equatable {
+        let id = UUID()
+        let label: String
+        let ticket: UndoTicket
+    }
+    private(set) var undoOffer: UndoOffer?
+
+    func archive() { perform(.archive) }
+    func trash() { perform(.trash) }
+    func toggleRead() { if let m = selectedMessage { perform(.markRead(!m.seen)) } }
+    func toggleFlag() { if let m = selectedMessage { perform(.flag(!m.flagged)) } }
+
+    func perform(_ action: MailAction) {
+        guard let syncer, let folder = selectedFolder, let message = selectedMessage else { return }
+        let isMove = action == .archive || action == .trash
+        let next = isMove ? neighbour(of: message) : nil
+        Task {
+            do {
+                let ticket = try await syncer.perform(action, mailbox: folder, uids: [message.uid])
+                if isMove { selectedMessageID = next }
+                reloadMessages()
+                undoOffer = UndoOffer(label: Self.label(for: action), ticket: ticket)
+                // Moves wait out the undo window before they are sent; flags go now.
+                scheduleFlush(after: isMove ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    func undo() {
+        guard let offer = undoOffer, let syncer else { return }
+        undoOffer = nil
+        Task {
+            do {
+                guard try await syncer.undo(offer.ticket) else {
+                    status = "Already sent to the server, can't undo"
+                    return
+                }
+                reloadMessages()
+                if offer.ticket.kind.isMove, offer.ticket.mailbox == selectedFolder {
+                    selectedMessageID = messages.first { $0.uid == offer.ticket.uids.first }?.id
+                } else {
+                    scheduleFlush(after: 0)  // the reversing flag change
+                }
+                status = "Undone: \(offer.label.lowercased())"
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    func dismissUndo(_ id: UndoOffer.ID) {
+        if undoOffer?.id == id { undoOffer = nil }
+    }
+
+    private func markReadOnOpen(_ message: StoredMessage, in folder: String) {
+        guard let syncer else { return }
+        Task {
+            do {
+                try await syncer.perform(.markRead(true), mailbox: folder, uids: [message.uid])
+                reloadMessages()
+                scheduleFlush(after: 0)
+            } catch {
+                report(error)
+            }
+        }
+    }
+
+    /// Sends due outbox changes after `delay`. Changes the server rejected were rolled back by
+    /// the syncer; say so. Flag changes that hit an error are retried a little later.
+    private func scheduleFlush(after delay: TimeInterval) {
+        guard let syncer else { return }
+        Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            do {
+                let result = try await syncer.flushOutbox()
+                guard let self else { return }
+                if !result.rolledBack.isEmpty { self.lastError = result.rolledBack.joined(separator: "\n") }
+                if result.willRetry > 0 { self.scheduleFlush(after: 10) }
+                self.reloadMessages()
+                self.reloadFolders()
+            } catch {
+                self?.report(error)
+            }
+        }
+    }
+
+    private func neighbour(of message: StoredMessage) -> Int64? {
+        guard let i = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
+        if i + 1 < messages.count { return messages[i + 1].id }
+        return i > 0 ? messages[i - 1].id : nil
+    }
+
+    static func label(for action: MailAction) -> String {
+        switch action {
+        case .archive: "Archived"
+        case .trash: "Moved to Trash"
+        case .markRead(true): "Marked as read"
+        case .markRead(false): "Marked as unread"
+        case .flag(true): "Flagged"
+        case .flag(false): "Unflagged"
+        }
     }
 
     func dismissError() { lastError = nil }

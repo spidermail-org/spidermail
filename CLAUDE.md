@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 spider-mail: a native macOS email client in Swift. Personal project. The wedge is privacy you can verify: open source, zero connections to anything but the user's mail provider, encrypted local store, in-app network ledger. Never add read receipts, telemetry, an account system, or cloud AI on by default. Plan: `docs/mvp-plan.md`; phase findings: `docs/m0-findings.md`; competitor research: `research/`.
 
-Currently in M1 (read-only client): sync engine with IDLE push, and a first SwiftUI app in `App/` (sandboxed, three panes, read-only).
+Currently in M2 (writes): outbox for read/flag/archive/trash with undo is done in the engine and the app. Next in M2: compose/reply/send (SMTP), Undo Send, drafts.
 
 ## Commands
 ```sh
@@ -48,7 +48,9 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - The app keeps two IDLE watches at most: INBOX always, plus the selected folder if it is not INBOX.
 - Inline `cid:` images: `InlineImages.extract(fromRaw:)` + `CidSchemeHandler` in the reader (images only, no SVG, never network).
 - Logging: `SpiderLogging.bootstrap` (call once at launch) writes warnings and errors only to stderr; `SPIDER_LOG_LEVEL=debug` for more. SwiftMail's info logs contain server hosts and folder names.
-- Still to build in M1: CONDSTORE/QRESYNC fast path. M2: outbox for local mutations (optimistic apply + rollback); all networking through one module so the network ledger cannot be bypassed.
+- Outbox (`AccountSyncer+Outbox.swift`, `MailStore+Outbox.swift`, migration `v3-outbox`): `perform(action)` writes a `pending_change` and its local effect in one transaction (flags change on the row; moves set `message.hiddenByChange`, which every list/count/search query must filter). `flushOutbox` sends due changes under `exclusive`. Flags are idempotent: retried, then rolled back to server state after 3 attempts. Moves are NOT idempotent (SwiftMail: "may have changed server state, do not retry"): never retried, rolled back and the folder re-synced. Moves wait `defaultUndoWindow` (5 s) so undo cancels them locally; after that, undo returns false. Sync skips flag updates for UIDs with a pending flag change.
+- Archive destination: `\Archive` role, else `\All` (Gmail "All Mail" = archive). Trash: `\Trash`. Roles come from SPECIAL-USE, else `FolderRole.guess(fromName:)`.
+- Still to build: CONDSTORE/QRESYNC fast path; permanent delete from Trash; multi-select actions; all networking through one module so the network ledger cannot be bypassed.
 
 ## Gotchas
 - Minimum is **macOS 15** because SwiftMail / swift-nio-imap require it.
@@ -59,4 +61,6 @@ SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURIT
 - The tracker host list in `TrackerRules` is unverified (written from memory); validate it against real newsletters before relying on it by name.
 - HTML test fixtures need valid structure: HTML5 parsing drops a bare `<td>` outside `<table>`, which can make an assertion pass for the wrong reason.
 - GreenMail integration suites share one inbox and Swift Testing runs suites in parallel: never assert exact counts of new mail, assert that your own message (unique subject) arrived.
+- GRDB records with auto-increment IDs that you insert and then need the ID of must conform to `MutablePersistableRecord`: with `PersistableRecord`, `insert` is non-mutating and `didInsert` runs on a copy (the ID is silently lost).
+- `store.messages(...)` returns newest first; sort UIDs before comparing in tests.
 - Real credentials only via environment variables; never write them into files, tests or fixtures.

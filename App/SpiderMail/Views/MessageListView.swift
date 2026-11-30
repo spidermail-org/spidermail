@@ -8,14 +8,59 @@ struct MessageListView: View {
         @Bindable var model = model
         List(model.messages, id: \.id, selection: $model.selectedMessageID) { message in
             MessageRow(message: message)
+                .contextMenu {
+                    Button("Archive") { act(on: message) { model.archive() } }
+                    Button("Move to Trash") { act(on: message) { model.trash() } }
+                    Divider()
+                    Button(message.flagged ? "Unflag" : "Flag") { act(on: message) { model.toggleFlag() } }
+                    Button(message.seen ? "Mark as Unread" : "Mark as Read") { act(on: message) { model.toggleRead() } }
+                }
         }
         .listStyle(.inset)
+        .safeAreaInset(edge: .bottom) {
+            if let offer = model.undoOffer {
+                UndoBar(offer: offer)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: model.undoOffer)
         .overlay {
             if model.messages.isEmpty, model.selectedFolder != nil {
                 ContentUnavailableView("No Messages", systemImage: "tray")
             }
         }
         .navigationTitle(model.selectedFolder ?? "Spider Mail")
+    }
+}
+
+extension MessageListView {
+    /// Context-menu actions apply to the row that was right-clicked.
+    func act(on message: StoredMessage, _ action: () -> Void) {
+        model.selectedMessageID = message.id
+        action()
+    }
+}
+
+struct UndoBar: View {
+    @Environment(AppModel.self) private var model
+    let offer: AppModel.UndoOffer
+
+    var body: some View {
+        HStack {
+            Text(offer.label)
+            Spacer()
+            Button("Undo") { model.undo() }
+                .keyboardShortcut("z", modifiers: .command)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
+        .padding(10)
+        .task(id: offer.id) {
+            // A little longer than the move undo window, after which undo can't cancel the move.
+            try? await Task.sleep(for: .seconds(6))
+            model.dismissUndo(offer.id)
+        }
     }
 }
 
