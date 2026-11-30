@@ -1,7 +1,7 @@
 # spider-mail MVP plan
 
 Decisions (2026-11-30): native macOS in Swift, privacy/local-first is the wedge, personal project.
-Competitor reference: `research/bytemail-features.md`.
+Competitor references: `research/bytemail-features.md`, `research/competitor-stacks.md`, `research/bloop.md` (closest competitor as of 2026-12-01).
 
 ## 1. The hard truth about the wedge
 
@@ -11,6 +11,8 @@ bytemail already sells "no server, no analytics, on-device AI". "Private Mac mai
 2. **Zero vendor connections.** bytemail phones home for licence checks (hashed Mac ID + Mac name), update checks and read-receipt pixels. spider-mail talks only to your mail provider. Nothing else.
 3. **Encrypted local store.** bytemail's cache is plain SQLite relying on FileVault. spider-mail encrypts the message database itself (SQLCipher, key in Keychain).
 4. **Live network ledger.** bytemail publishes a static list of connections. spider-mail shows every outbound connection it actually made, in the app, in real time. Verifiable, not promised.
+
+**Update 2026-12-01 (Bloop):** Bloop (bloop.email, $4.99 once) is closer than bytemail: native Mac, no server in the mail path, mail on the Mac, AI only through Apple Intelligence or the user's own key/plan, MCP for agents. It does not encrypt the store itself (FileVault), its "complete" connection list ends in "and others", and its site contradicts itself on what agents can do. So points 1, 3 and 4 above still hold against it; point 2 alone does not set us apart. AI is now expected in this category; see the AI plan below.
 
 Plus stances, written into the README: no read receipts (we never track recipients), no cloud AI by default, no telemetry, no account with us.
 
@@ -46,11 +48,15 @@ The MVP is done when **you can use it as your only mail app for 2 weeks** on 2+ 
 
 ### Out (post-MVP, in rough priority)
 0. Google OAuth verification (restricted-scope review + yearly security assessment) to lift the test-user cap. Only with real traction.
-1. Local AI only: summaries and reply drafts with Apple Foundation Models (macOS 26) or Ollama / LM Studio. No cloud providers, ever, or behind a loud opt-in.
+1. AI, the provable way (replaces "local AI only"; reason: research/bloop.md). In order:
+   a. On-device first: summaries, reply suggestions, translation with Apple's Foundation Models (macOS 26 only; hidden on 15). Nothing leaves the Mac.
+   b. Your own key, explicit opt-in per provider, off by default. Every call recorded in the network ledger with host, which messages and how many characters were sent. Nobody else can show that without building the ledger.
+   c. Local models (Ollama / LM Studio on localhost) as the private alternative to (b).
+   No AI server of ours, ever.
 2. OpenPGP / S/MIME. Strong fit for the wedge, but Swift PGP libraries are weak (ObjectivePGP is not free for commercial use; GopenPGP needs a Go bridge). Needs its own spike.
 3. Rules (local, per account), snooze, send later, remind if no reply.
 4. Screener for new senders, phishing / look-alike domain warnings.
-5. Local MCP server (bytemail's strongest new feature; local-only fits our wedge too).
+5. Local MCP server (bytemail and Bloop both lead with it). Every agent action goes through the outbox, so it shows in the app, can be undone within the window and lands in the ledger; sending off unless enabled per session. Moves up to just after (1a) once the MVP ships.
 6. Templates, aliases, multiple signatures, Gmail labels as first-class.
 7. Notch and widgets. Nice, but it's bytemail's home turf; don't compete there early.
 
