@@ -9,8 +9,19 @@ import UserNotifications
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
     private var connectivity: ConnectivityWatcher?
+    private var engineLock: EngineLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The terminal client may be syncing; two engines would send queued changes twice.
+        guard let lock = EngineLock.acquire() else {
+            let alert = NSAlert()
+            alert.messageText = "Spider Mail is running in a terminal"
+            alert.informativeText = "Quit the terminal client (press q) and open Spider Mail again. Only one of them can sync at a time."
+            alert.runModal()
+            NSApp.terminate(nil)
+            return
+        }
+        engineLock = lock
         AttachmentFiles.removeAll()  // copies left by a crash or force quit
         // Set before launch finishes, so a click that launched the app is not lost.
         UNUserNotificationCenter.current().delegate = MailNotifier.shared
@@ -126,7 +137,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { true }
 }
 
+/// One executable, two front ends: the window app, or `--tui` for the terminal client.
 @main
+enum Launcher {
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--tui") { TerminalApp.run() }
+        SpiderMailApp.main()
+    }
+}
+
 struct SpiderMailApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private var model: AppModel { delegate.model }

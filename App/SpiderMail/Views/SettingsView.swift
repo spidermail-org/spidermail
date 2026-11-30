@@ -1,3 +1,4 @@
+import AppKit
 import SpiderAI
 import SwiftUI
 
@@ -38,6 +39,7 @@ struct SettingsView: View {
                 Text("Their images load automatically only when your mail provider confirms the message is really from them. Tracking pixels are removed either way.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            TerminalSettingsSection()
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)
                 Text("In the message list: j/k next and previous, e archive, # trash, s flag, I/U read/unread, r reply, a reply all, f forward, c compose, / search, z undo.")
@@ -156,6 +158,32 @@ private struct AISettingsSection: View {
             return "When you click an AI action, \(what) goes to the model server running on this Mac. Each request is recorded in Network Activity."
         case .anthropic, .openAI, .openRouter:
             return "When you click an AI action, \(what) is sent to \(kind.host) and handled under its terms. Each request is recorded in Network Activity. Nothing is sent in the background."
+        }
+    }
+}
+
+/// Settings > Terminal: how to get the `spider` command.
+private struct TerminalSettingsSection: View {
+    @State private var copied = false
+
+    var launcher: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/spider").path }
+    var command: String { "ln -sf \"\(launcher)\" /usr/local/bin/spider" }
+
+    var body: some View {
+        Section("Terminal") {
+            Text("Read and answer mail in a terminal window with the spider command. Run this once in Terminal:")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(command).font(.system(.caption, design: .monospaced)).textSelection(.enabled).lineLimit(2)
+                Spacer()
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(command, forType: .string)
+                    copied = true
+                }
+            }
+            Text("Then type spider. Only one of the app and the terminal can sync at a time, so quit this window first. Press ? in the terminal for keys.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

@@ -24,7 +24,13 @@ targets:
     configFiles:
       Debug: Signing.xcconfig
       Release: Signing.xcconfig
-    sources: [SpiderMail]
+    sources:
+      - path: SpiderMail
+        excludes: [Launcher/spider]
+      # The terminal launcher script (see its header): copied into Contents/Resources, executable.
+      - path: SpiderMail/Launcher/spider
+        buildPhase: resources
+        type: file
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nihaln.spidermail
@@ -49,3 +55,5 @@ targets:
         product: SpiderPrivacy
       - package: SpiderKit
         product: SpiderAI
+      - package: SpiderKit
+        product: SpiderTUI

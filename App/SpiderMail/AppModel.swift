@@ -334,18 +334,16 @@ final class AppModel {
         let syncer = AccountSyncer(accountID: config.id, store: store, session: session,
                                    smtp: smtp, saveSentCopy: !config.serverSavesSentCopy)
         let runtime = AccountRuntime(config: config, session: session, syncer: syncer)
-        runtimes[config.id] = runtime
         debugLog("connected \(config.email); loading folders")
         do {
             try await syncer.syncFolderList()
         } catch {
-            // Do not leave a registered account with nothing syncing: the retry loop only runs
-            // while the account has no runtime.
-            if runtimes[config.id] === runtime { runtimes.removeValue(forKey: config.id) }
-            runtime.stop()
             Task.detached { await session.disconnect() }
             throw error
         }
+        // Registered only once its folders are known: actions look up Archive/Trash from them,
+        // and the retry loop runs while an account has no runtime.
+        runtimes[config.id] = runtime
         reloadFolders(of: config.id)
         debugLog("folders for \(config.email): \(runtime.folders.count), roles: " + runtime.folders.compactMap { f in f.role.map { "\($0)=\(f.name)" } }.joined(separator: ", "))
         startInboxWatch(runtime)
@@ -675,7 +673,7 @@ final class AppModel {
     // MARK: Notifications and badge
 
     private func notifyNewMail(_ report: AccountSyncer.FolderReport, runtime: AccountRuntime) {
-        guard let store, !report.isInitial, !report.addedUIDs.isEmpty else { return }
+        guard !headless, let store, !report.isInitial, !report.addedUIDs.isEmpty else { return }
         let added = report.addedUIDs.compactMap { try? store.message(accountID: runtime.config.id, mailbox: report.folder, uid: $0) }
         let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: accounts.map(\.email))
         debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification")
@@ -704,6 +702,7 @@ final class AppModel {
     /// Dock badge: unread conversations in Primary, the same number the Primary tab shows.
     /// Updates and Promos do not count, so newsletters cannot keep the badge up.
     private func updateDockBadge() {
+        guard !headless else { return }
         let primary = (try? store?.unreadConversationsByCategory(inFolders: inboxFolders)[.primary]) ?? 0
         NSApp.dockTile.badgeLabel = primary > 0 ? "\(primary)" : nil
     }
@@ -863,6 +862,61 @@ final class AppModel {
             }
         }
         #endif
+    }
+
+    // MARK: Terminal client (`Spider Mail --tui`)
+
+    /// Running as the terminal client: no notifications, no Dock badge, no windows.
+    var headless = false
+
+    /// A new message, reply, reply-all or forward, ready to edit, with the account it goes from.
+    func composeForTerminal(_ kind: ComposeFactory.Kind?) async -> (message: OutgoingMessage, accountID: String)? {
+        guard let account = kind == nil ? composeAccount : selectedMessage.flatMap({ config($0.accountID) }),
+              let syncer = syncer(account.id) else { return nil }
+        do {
+            let signature = self.signature(for: account.id)
+            guard let kind else { return (ComposeFactory.new(from: account.address, signature: signature), account.id) }
+            guard let selected = selectedMessage else { return nil }
+            let original = try await syncer.body(mailbox: selected.mailbox, uid: selected.uid)
+            return (try ComposeFactory.make(kind, original: original.raw, me: account.address, signature: signature), account.id)
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// Queues a message written in the terminal, with the usual Undo Send window.
+    func sendComposed(_ message: OutgoingMessage, accountID: String) async -> Bool {
+        guard let syncer = syncer(accountID) else { return false }
+        do {
+            let ticket = try await syncer.queueSend(message, fromDraft: nil)
+            undoOffer = UndoOffer(label: "Sending \"\(message.subject.isEmpty ? "(no subject)" : message.subject)\"",
+                                  target: .send(ticket, accountID: accountID))
+            scheduleSendFlush(accountID, after: AccountSyncer.defaultUndoSendDelay + 0.5)
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    /// Keeps a message written in the terminal as a draft (and copies it to the server).
+    func saveComposedDraft(_ message: OutgoingMessage, accountID: String) async {
+        guard let syncer = syncer(accountID) else { return }
+        do {
+            let id = try await syncer.saveDraft(message)
+            reloadDrafts()
+            mirrorDraft(id)
+            status = "Saved as a draft"
+        } catch {
+            report(error)
+        }
+    }
+
+    /// A message is waiting out its Undo Send window.
+    var hasPendingSend: Bool {
+        if case .send? = undoOffer?.target { return true }
+        return false
     }
 
     // MARK: AI (off unless chosen in Settings; runs only when a button is clicked)
@@ -1210,7 +1264,10 @@ final class AppModel {
             var tickets: [UndoTicket] = []
             var failures: [String] = []
             for (key, messages) in groups.sorted(by: { ($0.key.account, $0.key.mailbox) < ($1.key.account, $1.key.mailbox) }) {
-                guard let syncer = syncer(key.account) else { failures.append("\(key.account) is not connected"); continue }
+                guard let syncer = syncer(key.account) else {
+                    failures.append("\(config(key.account)?.email ?? key.account) is not connected yet. Try again in a moment.")
+                    continue
+                }
                 do {
                     tickets.append(try await syncer.perform(action, mailbox: key.mailbox, uids: messages.map(\.uid)))
                 } catch {

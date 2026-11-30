@@ -1,0 +1,27 @@
+#!/bin/sh
+# spider: Spider Mail in your terminal.
+#
+# The app is sandboxed, and the sandbox does not let it change terminal settings. This script
+# runs in your own shell instead: it switches the terminal to raw mode (keys arrive one at a
+# time, nothing is echoed), runs the app's terminal client, and always puts the terminal back.
+#
+# Install:  ln -s "/Applications/Spider Mail.app/Contents/Resources/spider" /usr/local/bin/spider
+#   or:     alias spider='"/Applications/Spider Mail.app/Contents/Resources/spider"'
+
+self=$(readlink -f "$0" 2>/dev/null || echo "$0")
+app="$(cd "$(dirname "$self")/.." && pwd)/MacOS/Spider Mail"
+if [ ! -x "$app" ]; then
+  echo "spider: cannot find Spider Mail next to this script ($app)" >&2
+  exit 1
+fi
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  echo "spider: run this in a terminal" >&2
+  exit 2
+fi
+
+saved=$(stty -g)
+restore() { stty "$saved"; printf '\033[0m\033[?25h\033[?1049l'; }
+trap restore EXIT
+trap 'exit 130' INT TERM HUP
+stty raw -echo
+"$app" --tui "$@"

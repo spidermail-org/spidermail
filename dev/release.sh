@@ -76,10 +76,14 @@ EXPECTED=(${(o)ALLOWED_ENTITLEMENTS})
 [[ "${ENTS[*]}" == "${EXPECTED[*]}" ]] || fail "entitlements differ from the allowed set:
   shipped:  ${ENTS[*]}
   allowed:  ${EXPECTED[*]}"
-# Only code we expect: the app, SQLCipher (encrypted store) and Swift's back-deploy runtime.
+# Only code we expect: the app, SQLCipher (encrypted store), Swift's back-deploy runtime, and the
+# `spider` terminal launcher script.
 # Anything else (a helper tool, an SDK someone added) fails the release.
 EXTRA=$(cd "$APP/Contents" && find . -type f \( -perm -u+x -o -name "*.dylib" \) \
-  ! -path "./MacOS/$APP_NAME" ! -path "./Frameworks/SQLCipher.framework/*" ! -path "./Frameworks/libswift*.dylib" | head)
+  ! -path "./MacOS/$APP_NAME" ! -path "./Frameworks/SQLCipher.framework/*" ! -path "./Frameworks/libswift*.dylib" \
+  ! -path "./Resources/spider" | head)
+# The terminal launcher is a shell script (App/SpiderMail/Launcher/spider), not compiled code.
+head -1 "$APP/Contents/Resources/spider" | grep -qx '#!/bin/sh' || fail "Resources/spider is not the launcher shell script"
 [[ -z "$EXTRA" ]] || fail "unexpected executables in the bundle:
 $EXTRA"
 for code in "$APP"/Contents/Frameworks/*(N); do

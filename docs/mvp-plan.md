@@ -53,6 +53,7 @@ The MVP is done when **you can use it as your only mail app for 2 weeks** on 2+ 
    b. Your own key, explicit opt-in per provider, off by default. Every call recorded in the network ledger with host, which messages and how many characters were sent. Nobody else can show that without building the ledger.
    c. Local models (Ollama / LM Studio on localhost) as the private alternative to (b).
    No AI server of ours, ever.
+   Terminal client built 2026-12-01: `spider` (sidebar, list, reader, tabs, search, archive/trash/flag/read, undo, compose and Undo Send), same engine as the app, one engine at a time.
    Built 2026-12-01: summarize, translate, reply suggestions, rewrite; providers Apple on-device, local model server, Anthropic, OpenAI, OpenRouter. On-device tested for real; cloud providers tested against recorded request/response shapes only (no key used).
 2. OpenPGP / S/MIME. Strong fit for the wedge, but Swift PGP libraries are weak (ObjectivePGP is not free for commercial use; GopenPGP needs a Go bridge). Needs its own spike.
 3. Rules (local, per account), snooze, send later, remind if no reply.

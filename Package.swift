@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "SpiderStore", targets: ["SpiderStore"]),
         .library(name: "SpiderSync", targets: ["SpiderSync"]),
         .library(name: "SpiderAI", targets: ["SpiderAI"]),
+        .library(name: "SpiderTUI", targets: ["SpiderTUI"]),
         .executable(name: "spider-spike", targets: ["SpiderSpike"]),
     ],
     dependencies: [
@@ -46,6 +47,9 @@ let package = Package(
         // providers: on-device (Apple), a local model server, or a cloud API with the user's key.
         // Off by default; cloud calls are recorded in the network ledger.
         .target(name: "SpiderAI", dependencies: ["SpiderSync", "SpiderStore"]),
+        // Terminal UI building blocks (text width, frames, keys, raw mode). No mail logic; the app
+        // draws its terminal client with these (`Spider Mail --tui`).
+        .target(name: "SpiderTUI"),
         // CLI: sync a real or test account into a throwaway encrypted store and report.
         .executableTarget(
             name: "SpiderSpike",
@@ -55,6 +59,7 @@ let package = Package(
         .testTarget(name: "SpiderStoreTests", dependencies: ["SpiderStore"]),
         .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderStore"]),
         .testTarget(name: "SpiderAITests", dependencies: ["SpiderAI", "SpiderSync", "SpiderStore"]),
+        .testTarget(name: "SpiderTUITests", dependencies: ["SpiderTUI"]),
         .testTarget(
             name: "SpiderIntegrationTests",
             dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]
