@@ -44,3 +44,55 @@ Not sold as AI: Send Later, Snooze, Important/Other, Waiting for Reply, subscrip
 2. **Our wedge is what can be checked, and Bloop is weakest exactly there**: app-level encryption of the store (Bloop: FileVault), a live ledger enforced by the build (Bloop: a static list that is not complete by its own wording), no website analytics, open source (not stated by Bloop). Their contradictory MCP claims show the risk of agent access without a hard guarantee.
 3. **AI is now table stakes in this category**, but Bloop's AI is calls to other companies' APIs: quick to copy and no differentiation. Our AI should be the version only we can prove: on-device first, every cloud call in the ledger with what was sent, agent actions through our outbox with undo. See "AI plan" in `docs/mvp-plan.md`.
 4. **Price anchor**: $4.99 once. A paid spider-mail cannot compete on price; free and open source can.
+
+---
+
+# Full-site sweep (read 2026-12-01, second pass)
+
+Read this pass: homepage, /features and all 28 feature pages, /mac/changelog pages 1 to 5 (releases 1.7.15 to 1.7.64, Nov 13 to 29), /blog and its 4 posts, /mcp, /mcp/claude-code, /mcp/claude-desktop, /security, /privacy, /pricing, /terms, /help, /docs (index), /docs/install, /enterprise, /compare (index), /setup, /setup/gmail, /setup/outlook, sitemap.
+Not read: changelog pages 6 to 11 (1.7.14 and older), about 30 /compare/* and /alternatives/* pair pages, the SEO sections (/imap-settings, /fix, /glossary, /learn, /tools, /guides), other provider setup pages, Windows pages. Images were read through alt text and captions only, not viewed. Everything is Bloop's own claim; nothing was verified in the app.
+
+## Facts that changed the picture
+- Launched 2026-11-04, two people, about 50 point releases in 17 days, "100 users by day 10" (their blog).
+- Scope is widening fast: calendar (Google Calendar write), contacts, notes, bookmarks, team chat on threads, assignments, notch, menu bar, widgets, CLI, TUI, MCP.
+- Sign in with Google for Gmail shipped 1.7.43 (their Gmail setup guide still documents app passwords only).
+- Updates via Sparkle; licence key sent to a payment provider; `brew install --cask bloopemail`.
+- Network connections they list include things we would not make: gravatar.com and icons.duckduckgo.com for sender pictures (tells third parties who writes to you), Mozilla servers for a translation model, bloop.email for update and licence checks.
+- MCP listens on 127.0.0.1 with a token; "Organise email" is ON by default and includes permanently deleting a folder; no action log or confirmation is described.
+
+## What Bloop has that spider-mail does not
+
+### Worth building (useful every day, fits the wedge, mostly small)
+| # | Feature | Bloop | Cost for us |
+|---|---|---|---|
+| 1 | Send Later | presets + pick a time | Small: the send queue already has a not-before time |
+| 2 | Follow-up reminders ("Waiting for Reply" after 2/3/5/7 days) | yes | Small: inverse of our To Reply query |
+| 3 | Recipient autocomplete | Apple Contacts sync | Small: from addresses in the local store, no Contacts permission |
+| 4 | Move to any folder, Mark All Read, Empty Trash/Junk | yes | Small |
+| 5 | Longer, configurable undo (30 s default, 10 s to 5 min), cmd-Z | yes | Small: undo window is a parameter |
+| 6 | Default mail app (mailto: links) | yes | Small |
+| 7 | Sign-in codes: copy in one click; hide code/sign-in/reset mail and Trash from agents | yes | Small, and the agent rule is a safety gap in our MCP server |
+| 8 | Link hover shows the real URL (anti-phishing) | yes | Small; look-alike sender warnings were already on our list |
+| 9 | Send from an alias / another address; per-alias signatures | yes | Medium |
+| 10 | Calendar invites: show and accept/maybe/decline | yes | Medium (ICS parse + reply), no calendar app needed |
+| 11 | Templates | yes | Small |
+| 12 | Inline pictures in compose | yes | Medium |
+| 13 | Scriptable CLI (`bloop list/search/wait/watch`, man page, completions) + Homebrew cask | yes | Medium: ours is the TUI only; JSON output over the same store |
+| 14 | MCP: choose which accounts agents see; snooze and label tools; undo of the agent's last change | yes | Small to medium |
+| 15 | Ask your inbox (questions across mail, with sources) | yes | Medium: local search + our AI providers |
+| 16 | Sign in with Google | yes | Already planned for beta; needs a Google Cloud project |
+| 17 | Custom shortcut presets, density/text size, list-only layout | yes | Medium, polish |
+| 18 | Menu bar inbox | yes | Medium |
+
+### Deliberately not building
+- Notch, widgets, 16 app icons: decoration, their home turf.
+- Team chat, assignments, notes, bookmarks, full calendar: a different product; this is the scope sprawl.
+- Sender pictures from Gravatar/DuckDuckGo: leaks your correspondents to third parties. Initials stay.
+- Read receipts with tracking: against our "Never" list. (Standard receipt requests without pixels could be considered later.)
+- AI rules that act on their own in the background: conflicts with "AI runs only when you click".
+
+## What we have that they do not (per their own pages)
+App-encrypted store, live network ledger enforced by the build, open source, no licence or update server, AI off by default with every call logged, an agent activity log, agents unable to send or delete at all, images per sender only for provider-authenticated mail, website without analytics.
+
+## Read on strategy
+Do not chase their feature count: two people shipping 3 releases a day will always list more. Close the daily-use gaps in the first table (1 to 8 are each small), keep the provable-privacy claims intact, and let their sprawl be the contrast.
