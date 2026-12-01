@@ -53,7 +53,7 @@ dev/release.sh
 ```
 
 ## Website
-`web/`: the download page (Next.js 16, set up like macroom's site). Its own rules are in `web/CLAUDE.md`: no third-party requests, every claim maps to app code, only notarized builds are listed (`dev/release.sh` writes `web/public/releases.json`).
+`web/`: the download page (Next.js 16, set up like macroom's site). Its own rules are in `web/CLAUDE.md`: no third-party requests, every claim maps to app code, only notarized builds are listed (`dev/release.sh` writes `web/public/releases.json`). `/privacy` is the privacy policy (needed for Google's OAuth verification): same rule, every sentence must be true of the code; `NEXT_PUBLIC_CONTACT_EMAIL` adds a contact line.
 
 ## Layout and architecture
 - `SpiderSync`: `IMAPSession` is **our** facade (our own `RemoteFolder`/`RemoteHeader`/`FolderStatus` types). `SwiftMailIMAPSession` is the only adapter that touches SwiftMail's IMAP types; nothing else should. `AccountSyncer` (actor, one per account) writes the store: folder list with roles, per-folder sync (UIDVALIDITY reset -> reconcile flags and deletions for the UID window we hold via one flags fetch -> fetch UIDs above our highest, or the newest `initialWindow` on first sync), and on-demand bodies.
@@ -131,6 +131,7 @@ dev/release.sh
   - Unsubscribe by email goes through Undo Send. mailto links cannot set Bcc. Invite reply lines are stripped of control characters. AI HTTP refuses redirects (`NoRedirects`) and the on-device model gets smaller input limits (`MailAI.limits`).
   - `dev/release.sh` judges tests by exit status and never publishes a build made with `ALLOW_DIRTY=1`.
 - Icon and brand colour (2026-12-01): the icon is generated, not hand-edited. `design/icon/make-icon.py` holds the geometry (envelope whose flap is a web; hub = flap tip, connecting threads sag toward it) and writes three drawings: full (64 px and up), small (32 px, one thread and one row) and tiny (16 px, envelope only), plus `mark.svg` and `web/app/icon.svg`. `design/icon/build.sh` regenerates them and renders `App/SpiderMail/Assets.xcassets/AppIcon.appiconset` (`ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` in project.yml). AppKit's SVG renderer does not inherit fill/stroke from a `<g>`: every element carries its own. Accent is violet `#6B4EE6` (dark `#9C82F0`), the icon tile's top colour: `Theme.accent`, `Theme.selection`, and the same tokens in `web/app/globals.css`; the site's `MarkIcon` repeats the small drawing.
+- Update check (`UpdateChecker` in SpiderSync, `AppModel.checkForUpdates`, app menu "Check for Updates…"): runs only from the menu item, never at launch or on a timer. One GET of `https://<host>/releases.json` (the site's list, written by `dev/release.sh`), no query, cookie or identifier, fixed User-Agent "Spider Mail", redirects refused, entries validated like the site does (`SpiderMail-<version>.dmg`, 64-hex sha256), ledger kind `update`. It never downloads or installs: the dialog opens `https://<host>/download` through `BrowserHandoff`. The host is the build setting `SPIDER_SITE_HOST` (host name only, in Signing.xcconfig: `//` starts a comment in xcconfig, so no URL there) -> Info.plist `SpiderSiteHost`; empty disables the menu item. No Sparkle, by choice.
 - Still to build: all networking through one module so the network ledger cannot be bypassed (M3).
 
 ## Gotchas

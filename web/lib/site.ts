@@ -11,6 +11,8 @@
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/$/, "");
 export const SITE_NAME = "Spider Mail";
 export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || null;
+/** Shown on the privacy page when set. Not written into the code: it is somebody's address. */
+export const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || null;
 
 /** The DMGs are served by nginx from this folder, never through Next. */
 export const RELEASES_PATH = "/releases/";

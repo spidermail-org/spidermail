@@ -66,6 +66,16 @@ struct RootView: View {
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)
         }
+        .alert(model.updateNotice?.title ?? "", isPresented: Binding(get: { model.updateNotice != nil }, set: { if !$0 { model.updateNotice = nil } })) {
+            if model.updateNotice?.downloadPage != nil {
+                Button("Open Download Page") { model.openDownloadPage() }
+                Button("Later", role: .cancel) { model.updateNotice = nil }
+            } else {
+                Button("OK") { model.updateNotice = nil }
+            }
+        } message: {
+            Text(model.updateNotice?.message ?? "")
+        }
         .alert("Something went wrong", isPresented: .constant(model.lastError != nil)) {
             Button("OK") { model.dismissError() }
         } message: {

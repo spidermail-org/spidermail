@@ -206,6 +206,11 @@ struct SpiderMailApp: App {
         .defaultSize(width: 1320, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}  // ⌘N is New Message (Message menu), not a second main window
+            CommandGroup(after: .appInfo) {
+                Button(model.checkingForUpdates ? "Checking for Updates…" : "Check for Updates…") { model.checkForUpdates() }
+                    .disabled(!model.canCheckForUpdates)
+                    .help(AppModel.siteHost == nil ? "This build has no website address to check" : "Asks the Spider Mail site once, now. The app never checks by itself.")
+            }
             MessageCommands(model: model)
             NetworkActivityCommand()
         }

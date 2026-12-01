@@ -17,6 +17,7 @@ public final class NetworkLedger: Sendable {
         case remoteContent // images loaded after "Load Images"
         case browser       // a link handed to the default browser (the browser connects, not us)
         case ai            // text sent to an AI provider you chose (cloud or a local model server)
+        case update        // "Check for Updates": the list of published versions from the app's own site
     }
 
     let store: MailStore?

@@ -9,6 +9,7 @@ export default function Footer() {
         <span>Spider Mail · GPL-3.0</span>
         {SOURCE_URL && <a href={SOURCE_URL} className="hover:text-ink">Source code</a>}
         <Link href="/#specs" className="hover:text-ink">Requirements</Link>
+        <Link href="/privacy" className="hover:text-ink">Privacy policy</Link>
         <span className="basis-full pt-2 sm:basis-auto sm:pt-0 sm:ml-auto">
           This site sets no cookies and loads nothing from any other server.
         </span>

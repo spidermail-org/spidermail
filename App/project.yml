@@ -53,6 +53,9 @@ targets:
         SpiderMicrosoftClientID: $(SPIDER_MICROSOFT_CLIENT_ID)
         SpiderGoogleClientID: $(SPIDER_GOOGLE_CLIENT_ID)
         SpiderGoogleClientSecret: $(SPIDER_GOOGLE_CLIENT_SECRET)
+        # The site's host name (no scheme, no path), set as SPIDER_SITE_HOST in Signing.xcconfig.
+        # Empty = "Check for Updates" is disabled. Nothing ever contacts it unless the user asks.
+        SpiderSiteHost: $(SPIDER_SITE_HOST)
         # Lets macOS offer Spider Mail as the default mail app (mailto: links).
         CFBundleURLTypes:
           - CFBundleURLName: Email address

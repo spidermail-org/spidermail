@@ -112,7 +112,9 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     /// API -> the only files allowed to use it (each records to the ledger).
     static let allowlist: [String: Set<String>] = [
         // AnthropicProvider.swift: AI calls to the provider the user chose; each is recorded (kind "ai").
-        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift"],
+        // UpdateCheck.swift: one GET of the site's release list, only when the user asks (kind "update").
+        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift",
+                       "Sources/SpiderSync/UpdateCheck.swift"],
         "IMAPServer(": ["Sources/SpiderSync/SwiftMailIMAPSession.swift"],
         "SMTPServer(": ["Sources/SpiderSync/SwiftMailSMTPTransport.swift"],
         "WKWebView(": ["App/SpiderMail/Views/MessageWebView.swift"],
@@ -121,7 +123,8 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         // OAuth.swift: the sign-in redirect receiver, bound to 127.0.0.1 only (inbound, local).
         "NWConnection": ["Sources/SpiderSync/OAuth.swift"], "NWListener": ["Sources/SpiderSync/OAuth.swift"], "NWBrowser": [], "CFSocket": [], "CFStream": [],
         "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [], "contentsOf: URL(string": [],
-        "URLRequest": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift"],
+        "URLRequest": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift",
+                       "Sources/SpiderSync/UpdateCheck.swift"],
         "WKWebView": ["App/SpiderMail/Views/MessageWebView.swift"],
         // ConnectivityWatcher.swift: watches whether a network exists; it connects to nothing.
         "NWPathMonitor": ["App/SpiderMail/ConnectivityWatcher.swift"],

@@ -55,6 +55,8 @@ struct NetworkActivityView: View {
         case "remoteContent": "Images you loaded"
         case "browser": "Opened in your browser"
         case "ai": "AI you chose (text you asked about)"
+        case "oauth": "Sign-in (Microsoft or Google)"
+        case "update": "Update check (you asked)"
         default: kind
         }
     }

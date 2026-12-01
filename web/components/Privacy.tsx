@@ -12,7 +12,7 @@ const CLAIMS = [
   {
     icon: LedgerIcon,
     title: "Every connection, written down",
-    body: "Signing in, syncing, push, sending, one-click unsubscribe, images you chose to load, links you opened: each is recorded in the app's network ledger, which you can open at any time. The build fails if code outside a short list touches the network, so nothing can quietly skip the ledger.",
+    body: "Signing in, syncing, push, sending, one-click unsubscribe, images you chose to load, links you opened, an update check you asked for: each is recorded in the app's network ledger, which you can open at any time. The build fails if code outside a short list touches the network, so nothing can quietly skip the ledger.",
   },
   {
     icon: NoSignalIcon,

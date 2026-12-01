@@ -22,7 +22,8 @@ npx eslint app components lib
 - **The drawings are made up.** `AppMock` and the ledger are drawn, never screenshots, so no real mail
   or address can appear. Colours come from `App/SpiderMail/Views/Theme.swift`.
 - **Only notarized builds are listed.** `public/releases.json` is written by `dev/release.sh` after Apple
-  accepts notarization; never edit it by hand. Empty list = the page and `/download` say "Not published
+  accepts notarization; never edit it by hand. The app's "Check for Updates" reads the same file at
+  `/releases.json`, so its shape is an interface: change `lib/releases.ts` and `UpdateChecker` together. Empty list = the page and `/download` say "Not published
   yet" instead of a dead link. The card says "notarized by Apple" for every entry, so an unnotarized
   entry would make it lie.
 
@@ -31,10 +32,13 @@ npx eslint app components lib
 ```
 app/page.tsx          hero, privacy (ledger), features, details + download card
 app/download/         per request: 307 to /releases/<newest dmg>, or "not published yet"
+app/privacy/          the privacy policy; "Claims must be code" applies to every sentence, and UPDATED is the
+                      date of the last text change
 app/api/health        container healthcheck
 lib/releases.ts       reads and validates public/releases.json (file name, sha256, date shapes)
 lib/site.ts           NEXT_PUBLIC_SITE_URL (required in Docker), NEXT_PUBLIC_SOURCE_URL (repo link,
-                      shown only when set: no "open source" claim without a link to check)
+                      shown only when set: no "open source" claim without a link to check),
+                      NEXT_PUBLIC_CONTACT_EMAIL (contact line on /privacy, shown only when set)
 ```
 
 ## Releasing

@@ -267,6 +267,57 @@ final class AppModel {
         try await connect(config, credential: .password(password))
     }
 
+    // MARK: Updates (only when asked)
+
+    /// What "Check for Updates" found, for the dialog.
+    struct UpdateNotice: Equatable {
+        var title: String
+        var message: String
+        /// The site's download page, when a newer version exists.
+        var downloadPage: URL?
+    }
+    var updateNotice: UpdateNotice?
+    private(set) var checkingForUpdates = false
+
+    /// The site's host from the build (SPIDER_SITE_HOST). nil = this build cannot check.
+    static var siteHost: String? {
+        let v = (Bundle.main.object(forInfoDictionaryKey: "SpiderSiteHost") as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return v.isEmpty || v.hasPrefix("$(") ? nil : v
+    }
+    var canCheckForUpdates: Bool { Self.siteHost != nil && !checkingForUpdates }
+
+    /// One request to the site's list of published versions, because the user chose the menu item.
+    /// Never called at launch or on a timer. Nothing is downloaded: the dialog offers the download page.
+    func checkForUpdates() {
+        guard let host = Self.siteHost, !checkingForUpdates else { return }
+        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        checkingForUpdates = true
+        Task {
+            defer { checkingForUpdates = false }
+            do {
+                try await prepareStore()  // the ledger lives in the store
+                let checker = UpdateChecker(host: host, ledger: ledger)
+                switch try await checker.check(currentVersion: current) {
+                case .upToDate:
+                    updateNotice = UpdateNotice(title: "Spider Mail is up to date", message: "Version \(current) is the newest published version.")
+                case .available(let release):
+                    updateNotice = UpdateNotice(
+                        title: "Spider Mail \(release.version) is available",
+                        message: "You have \(current). The download page opens in your browser; Spider Mail does not download or install anything itself."
+                            + (release.minimumSystem.isEmpty ? "" : "\nNeeds macOS \(release.minimumSystem) or later."),
+                        downloadPage: checker.downloadPage)
+                }
+            } catch {
+                updateNotice = UpdateNotice(title: "Could not check for updates", message: (error as? UpdateChecker.Failed)?.description ?? error.localizedDescription)
+            }
+        }
+    }
+
+    func openDownloadPage() {
+        if let url = updateNotice?.downloadPage { BrowserHandoff.open(url, reason: "Spider Mail download page") }
+        updateNotice = nil
+    }
+
     var microsoftSignInAvailable: Bool { ProviderPresets.microsoftClientID != nil }
     var googleSignInAvailable: Bool { ProviderPresets.google != nil }
 
@@ -472,6 +523,7 @@ final class AppModel {
             try store?.deleteAccountData(accountID: config.id)
             await Keychain.deleteAsync(service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
             await Keychain.deleteAsync(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
+            AgentSettings.setHidden(false, account: config.id)  // the setting holds the address; do not keep it
             let remaining = AccountRegistry.load().filter { $0.id != config.id }
             try AccountRegistry.save(remaining)
             accounts = remaining

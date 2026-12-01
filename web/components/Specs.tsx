@@ -11,7 +11,7 @@ const SPECS = [
   { label: "Accounts", value: "Gmail, and any IMAP and SMTP account" },
   { label: "Signing in", value: "An app password from your provider" },
   { label: "Your mail", value: "On this Mac, encrypted" },
-  { label: "Updates", value: "Download the new version here. The app never checks by itself" },
+  { label: "Updates", value: "The app checks only when you choose Check for Updates, never by itself. New versions are downloaded here" },
 ];
 
 function DownloadCard({ release }: { release: Release | null }) {
