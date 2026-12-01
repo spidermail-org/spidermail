@@ -83,6 +83,29 @@ struct SignatureRecord: Codable, FetchableRecord, PersistableRecord {
 }
 
 extension MailStore {
+    /// The search index copies four columns of `message`. Its update trigger ran on every UPDATE
+    /// of a message, so marking mail read, flagging it, hiding it for a move or assigning its
+    /// conversation each rewrote its search entry. v18 replaces it with one that runs only when
+    /// one of the four columns really changes.
+    static func registerSearchTriggerMigration(_ m: inout DatabaseMigrator) {
+        m.registerMigration("v18-search-trigger") { db in
+            try db.execute(sql: """
+                DROP TRIGGER IF EXISTS "__message_ft_au";
+                CREATE TRIGGER "__message_ft_au" AFTER UPDATE OF subject, fromName, fromAddress, snippet ON "message"
+                WHEN old.subject IS NOT new.subject OR old.fromName IS NOT new.fromName
+                  OR old.fromAddress IS NOT new.fromAddress OR old.snippet IS NOT new.snippet
+                BEGIN
+                    INSERT INTO "message_ft"("message_ft", "rowid", "subject", "fromName", "fromAddress", "snippet")
+                    VALUES('delete', old."id", old."subject", old."fromName", old."fromAddress", old."snippet");
+                    INSERT INTO "message_ft"("rowid", "subject", "fromName", "fromAddress", "snippet")
+                    VALUES (new."id", new."subject", new."fromName", new."fromAddress", new."snippet");
+                END;
+                """)
+        }
+    }
+}
+
+extension MailStore {
     static func registerSearchMigration(_ m: inout DatabaseMigrator) {
         m.registerMigration("v11-signatures-attachments") { db in
             try db.create(table: "signature") { t in

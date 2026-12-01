@@ -99,3 +99,43 @@ import Testing
         #expect(try store.imageSenders().isEmpty)
     }
 }
+
+/// v18: the search entry is rewritten only when searchable text changes. Search must stay right
+/// through every other kind of update, and still follow real changes.
+@Suite struct SearchTriggerTests {
+    func makeStore() throws -> MailStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-fts-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+    }
+
+    func message(_ uid: Int64, _ subject: String, snippet: String = "") -> StoredMessage {
+        StoredMessage(accountID: "a", mailbox: "INBOX", uid: uid, messageID: "<\(uid)@x>", subject: subject, fromName: "Elin",
+                      fromAddress: "elin@northwind.example", date: Date(timeIntervalSince1970: Double(uid)), snippet: snippet)
+    }
+
+    @Test func searchSurvivesFlagAndThreadUpdatesAndFollowsTextChanges() throws {
+        let store = try makeStore()
+        try store.upsertThreaded([message(1, "Quarterly figures"), message(2, "Lunch on Friday")])
+        #expect(try store.search("figures").map(\.uid) == [1])
+
+        // Updates that do not touch searchable text.
+        try store.applyFlags(accountID: "a", mailbox: "INBOX", [FlagState(uid: 1, seen: true, flagged: true, answered: false)])
+        try store.upsertThreaded([message(1, "Quarterly figures")])   // a re-sync of the same message
+        #expect(try store.search("figures").map(\.uid) == [1])
+        #expect(try store.search("lunch").map(\.uid) == [2])
+
+        // A real change: the old words stop matching, the new ones match, exactly once.
+        try store.upsertThreaded([message(1, "Annual report")])
+        #expect(try store.search("figures").isEmpty)
+        #expect(try store.search("annual").map(\.uid) == [1])
+        // A preview arriving with the body is searchable.
+        try store.upsertThreaded([message(2, "Lunch on Friday", snippet: "See you at the harbour")])
+        #expect(try store.search("harbour").map(\.uid) == [2])
+
+        // Deleting still removes the entry, and the index is consistent with the table.
+        _ = try store.deleteMessages(accountID: "a", mailbox: "INBOX", uids: [1])
+        #expect(try store.search("annual").isEmpty)
+        try store.dbQueue.write { db in try db.execute(sql: "INSERT INTO message_ft(message_ft) VALUES('integrity-check')") }
+    }
+}

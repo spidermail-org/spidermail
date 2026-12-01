@@ -75,6 +75,10 @@ import Testing
         if let thread = list.first?.latest.threadID {
             _ = try time("open one conversation") { try store.threadMessages(accountID: "me@spider.test", threadID: thread) }
         }
+        let some = messages.filter { $0.mailbox == "INBOX" }.suffix(5000)
+        _ = try time("mark 5,000 read (flags only)") {
+            try store.applyFlags(accountID: "me@spider.test", mailbox: "INBOX", some.map { FlagState(uid: $0.uid, seen: true, flagged: true, answered: false) })
+        }
         #expect(list.count > 0)
     }
 }

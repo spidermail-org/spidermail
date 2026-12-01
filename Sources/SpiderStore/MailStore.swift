@@ -122,6 +122,7 @@ public final class MailStore: Sendable {
         registerTemplateMigration(&m) // v15, MailStore+Templates.swift
         registerOutboxClaimMigration(&m) // v16, MailStore+Outbox.swift
         registerThreadIndexMigration(&m) // v17, MailStore+Threads.swift
+        registerSearchTriggerMigration(&m) // v18, MailStore+Search.swift
         return m
     }
 
