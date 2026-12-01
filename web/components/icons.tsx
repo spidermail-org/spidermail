@@ -73,3 +73,24 @@ export function KeyboardIcon({ className }: IconProps) {
 export function DownloadIcon({ className }: IconProps) {
   return (<svg {...base} className={className} aria-hidden><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14" /></svg>);
 }
+export function ArrowDownIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M12 5v14M6.5 13.5 12 19l5.5-5.5" /></svg>);
+}
+export function PlusIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M12 5v14M5 12h14" /></svg>);
+}
+export function CheckIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>);
+}
+export function CrossIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="m6.5 6.5 11 11M17.5 6.5l-11 11" /></svg>);
+}
+export function TerminalIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="m7 9.5 3 2.5-3 2.5M12.5 15h4" /></svg>);
+}
+export function SparkIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><path d="M11 4l1.6 4.4L17 10l-4.4 1.6L11 16l-1.6-4.4L5 10l4.4-1.6z" /><path d="M18 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></svg>);
+}
+export function AgentIcon({ className }: IconProps) {
+  return (<svg {...base} className={className} aria-hidden><rect x="4.5" y="8" width="15" height="11" rx="3" /><path d="M12 8V4.5M9.5 13h.01M14.5 13h.01M2.5 12.5v3M21.5 12.5v3" /></svg>);
+}

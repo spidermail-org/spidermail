@@ -30,7 +30,8 @@ npx eslint app components lib
 ## Layout
 
 ```
-app/page.tsx          hero, privacy (ledger), features, details + download card
+app/page.tsx          hero (window drawing, four facts), privacy (ledger + claim cards), features, extras
+                      (terminal, AI, agents), FAQ, details + download card
 app/download/         per request: 307 to /releases/<newest dmg>, or "not published yet"
 app/privacy/          the privacy policy; "Claims must be code" applies to every sentence, and UPDATED is the
                       date of the last text change
@@ -40,6 +41,20 @@ lib/site.ts           NEXT_PUBLIC_SITE_URL (required in Docker), NEXT_PUBLIC_SOU
                       shown only when set: no "open source" claim without a link to check),
                       NEXT_PUBLIC_CONTACT_EMAIL (contact line on /privacy, shown only when set)
 ```
+
+## Look
+
+Dark page with a violet glow, light when the system is light (`data-theme="light"` on `<html>` forces
+light, for checking both on one Mac). Patterns borrowed from scenesmac.com and snapkiwi.com: floating
+pill nav, two-tone headlines (`SectionHeader`), card grids with a small drawing per card. Classes in
+`app/globals.css`: `stage` (glow), `tile` (card), `inset` (drawing panel), `btn`, `kbd`. Two colour
+sets: the site's (canvas, surface, line) and the app's (card, selection, bubbles) used inside drawings;
+`.app-light` pins a drawing to the light app. `WebBackdrop` draws the icon's web behind the hero.
+Every drawing shows only real things: the list keys are `MessageListView.handleKey`, snooze labels are
+`SnoozePreset`, the terminal rows use `MailCLI`'s column layout, the four permissions are the
+entitlements `dev/release.sh` allows. A single-column grid needs `grid-cols-1`, or a long row widens
+the page on phones. `/download` links are plain `<a>`, never `next/link` (prefetch would follow the
+redirect to the disk image).
 
 ## Releasing
 

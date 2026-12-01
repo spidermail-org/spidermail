@@ -36,7 +36,7 @@ export default function PrivacyPolicy() {
   return (
     <>
       <Nav />
-      <main className="mx-auto max-w-[720px] px-5 py-20">
+      <main className="mx-auto max-w-[720px] px-5 pt-32 pb-24">
         <h1 className="type-display text-[clamp(2rem,4.5vw,2.75rem)]">Privacy policy</h1>
         <p className="mt-3 text-[13px] text-ink-tertiary">Last updated {UPDATED}</p>
 

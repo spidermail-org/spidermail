@@ -1,72 +1,122 @@
 @import "tailwindcss";
 
 /*
-  Colours are the app's own, from App/SpiderMail/Views/Theme.swift, so the site and the app read
-  as one thing. Change them there first, then here.
+  Two sets of colours.
+  Site: canvas, surface, line, stage. A dark page with a violet glow, light when the system is light.
+  App drawings: card, selection, field, bubbles, wash. These are the app's own, from
+  App/SpiderMail/Views/Theme.swift; change them there first, then here.
 */
 :root {
-  --canvas: #ffffff;
-  --canvas-alt: #f6f6f8;          /* Theme.sidebarCard */
+  --canvas: #faf9fd;
+  --canvas-alt: #f3f1f9;
+  --surface: #ffffff;
+  --surface-2: #f5f3fb;
+  --line: rgba(24, 16, 64, 0.1);
+  --stage-glow: rgba(107, 78, 230, 0.2);
+  --stage-glow-2: rgba(80, 140, 240, 0.14);
+  --web: rgba(107, 78, 230, 0.2);
+  --tile-shine: rgba(255, 255, 255, 0);
+  --nav: rgba(255, 255, 255, 0.72);
+
   --wash-a: #f3eef7;              /* Theme.windowGradient */
   --wash-b: #e7eefb;
   --card: #ffffff;                /* Theme.card */
   --card-border: #e4e4ea;         /* Theme.cardBorder */
   --selection: #e6e0fb;           /* Theme.selection */
   --field: #f4f4f6;               /* Theme.field */
-  --ink: #1d1d1f;
-  --ink-secondary: rgba(0, 0, 0, 0.68);
-  --ink-tertiary: rgba(0, 0, 0, 0.5);
+  --pane-alt: #f6f6f8;            /* Theme.sidebarCard */
+  --bubble-mine: #6b4ee6;
+  --bubble-theirs: #f0f0f4;
+
+  --ink: #17151f;
+  --ink-secondary: rgba(20, 14, 40, 0.7);
+  --ink-tertiary: rgba(20, 14, 40, 0.48);
   --accent: #6b4ee6;              /* Theme.accent */
   --accent-hover: #5a3fd4;
   --flag: #f2a000;                /* Theme.flag */
-  --hairline: rgba(0, 0, 0, 0.1);
-  --bubble-mine: #6b4ee6;
-  --bubble-theirs: #f0f0f4;
+  --ok: #1f9d63;
+  --hairline: var(--line);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 40px rgba(40, 30, 80, 0.1);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #121217;
-    --canvas-alt: #1f2025;
+  /* data-theme="light" on <html> forces the light set (used to check both looks on one Mac). */
+  :root:not([data-theme="light"]) {
+    --canvas: #0b0a10;
+    --canvas-alt: #100f16;
+    --surface: #14131a;
+    --surface-2: #1b1a23;
+    --line: rgba(255, 255, 255, 0.09);
+    --stage-glow: rgba(124, 92, 246, 0.42);
+    --stage-glow-2: rgba(70, 120, 240, 0.2);
+    --web: rgba(176, 154, 245, 0.2);
+    --tile-shine: rgba(255, 255, 255, 0.035);
+    --nav: rgba(24, 22, 32, 0.72);
+
     --wash-a: #1b1a22;
     --wash-b: #161c26;
     --card: #23242a;
     --card-border: #34353d;
     --selection: #322a5c;
     --field: #2a2b31;
-    --ink: #f2f2f5;
-    --ink-secondary: rgba(255, 255, 255, 0.78);
-    --ink-tertiary: rgba(255, 255, 255, 0.54);
+    --pane-alt: #1f2025;
+    --bubble-theirs: #2e2f36;
+
+    --ink: #f4f3f8;
+    --ink-secondary: rgba(255, 255, 255, 0.7);
+    --ink-tertiary: rgba(255, 255, 255, 0.46);
     --accent: #9c82f0;
     --accent-hover: #b09af5;
     --flag: #ffb524;
-    --hairline: rgba(255, 255, 255, 0.12);
-    --bubble-mine: #6b4ee6;
-    --bubble-theirs: #2e2f36;
+    --ok: #4cc38a;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 40px rgba(0, 0, 0, 0.45);
   }
+}
+
+/* The hero's window is always drawn as the light app, the way it looks on a bright desk. */
+.app-light {
+  --wash-a: #f3eef7;
+  --wash-b: #e7eefb;
+  --card: #ffffff;
+  --card-border: #e4e4ea;
+  --selection: #e6e0fb;
+  --field: #f4f4f6;
+  --pane-alt: #f6f6f8;
+  --bubble-theirs: #f0f0f4;
+  --ink: #1d1d1f;
+  --ink-secondary: rgba(0, 0, 0, 0.68);
+  --ink-tertiary: rgba(0, 0, 0, 0.5);
+  --accent: #6b4ee6;
+  --flag: #f2a000;
+  --hairline: rgba(0, 0, 0, 0.1);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 30px rgba(40, 30, 80, 0.1);
+  color: var(--ink);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-canvas-alt: var(--canvas-alt);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
   --color-card: var(--card);
   --color-card-border: var(--card-border);
   --color-selection: var(--selection);
   --color-field: var(--field);
+  --color-pane-alt: var(--pane-alt);
   --color-ink: var(--ink);
   --color-ink-secondary: var(--ink-secondary);
   --color-ink-tertiary: var(--ink-tertiary);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-flag: var(--flag);
+  --color-ok: var(--ok);
   --color-hairline: var(--hairline);
   --color-bubble-mine: var(--bubble-mine);
   --color-bubble-theirs: var(--bubble-theirs);
 
   /* System fonts only. A webfont is a request to somebody's server, and this site makes none. */
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 }
 
@@ -76,7 +126,7 @@
 
 html {
   scroll-behavior: smooth;
-  scroll-padding-top: 5rem;
+  scroll-padding-top: 5.5rem;
   background: var(--canvas);
 }
 
@@ -87,6 +137,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
@@ -95,8 +149,29 @@ body {
   }
 }
 
-@layer utilities {
-  /* The window backdrop the app draws its panes on. */
+@layer components {
+  /* The glow the hero and the closing card sit on. */
+  .stage {
+    background:
+      radial-gradient(58% 52% at 50% 0%, var(--stage-glow), transparent 72%),
+      radial-gradient(36% 38% at 88% 6%, var(--stage-glow-2), transparent 72%),
+      var(--canvas);
+  }
+  /* A site card. */
+  .tile {
+    background: linear-gradient(180deg, var(--tile-shine), transparent 42%), var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+  }
+  /* The panel inside a card that holds a drawing. */
+  .inset {
+    background:
+      radial-gradient(90% 80% at 50% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 75%),
+      var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+  /* The window backdrop the app draws its panes on, and a pane on it. */
   .wash {
     background: linear-gradient(135deg, var(--wash-a), var(--wash-b));
   }
@@ -105,26 +180,66 @@ body {
     border: 1px solid var(--card-border);
     box-shadow: var(--shadow);
   }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-radius: 9999px;
+    font-weight: 550;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    transition: filter 0.15s, background-color 0.15s, border-color 0.15s;
+  }
+  .btn-primary {
+    color: #fff;
+    background: linear-gradient(180deg, #7d62f2, #5f44dc);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 28px -8px rgba(107, 78, 230, 0.7);
+  }
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-ghost {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+    border: 1px solid var(--line);
+  }
+  .btn-ghost:hover { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+  .kbd {
+    display: inline-flex;
+    min-width: 30px;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    padding: 0 8px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 2px 0 var(--line);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+  }
 }
 
 @utility type-display {
-  letter-spacing: -0.022em;
-  line-height: 1.05;
-  font-weight: 650;
+  letter-spacing: -0.035em;
+  line-height: 1.04;
+  font-weight: 620;
 }
 
 @utility type-headline {
-  letter-spacing: -0.016em;
-  line-height: 1.15;
+  letter-spacing: -0.018em;
+  line-height: 1.2;
   font-weight: 600;
 }
 
 @utility type-body {
-  letter-spacing: -0.01em;
+  letter-spacing: -0.008em;
   line-height: 1.55;
 }
 
 @utility type-eyebrow {
-  letter-spacing: 0.04em;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-weight: 500;
 }

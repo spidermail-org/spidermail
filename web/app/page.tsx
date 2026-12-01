@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import Extras from "@/components/Extras";
+import Faq from "@/components/Faq";
 import Features from "@/components/Features";
 import Footer from "@/components/Footer";
 import Hero from "@/components/Hero";
@@ -33,6 +35,8 @@ export default async function Home() {
         <Hero release={release} />
         <Privacy />
         <Features />
+        <Extras />
+        <Faq />
         <Specs release={release} />
       </main>
       <Footer />

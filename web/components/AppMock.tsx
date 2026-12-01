@@ -30,7 +30,7 @@ function Sidebar() {
     </div>
   );
   return (
-    <div className="pane hidden w-[170px] shrink-0 flex-col gap-0.5 rounded-[14px] bg-canvas-alt p-2.5 md:flex">
+    <div className="pane hidden w-[170px] shrink-0 flex-col gap-0.5 rounded-[14px] bg-pane-alt p-2.5 md:flex">
       <div className="mb-3 flex gap-1.5 px-1 pt-1">
         <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
         <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
@@ -119,7 +119,7 @@ export default function AppMock() {
     <div
       role="img"
       aria-label="The Spider Mail window: a sidebar with All inboxes, Flagged and To Reply; a conversation list with Primary, Updates and Promos tabs; and a conversation shown as chat bubbles with a reply field."
-      className="wash flex gap-2.5 rounded-[20px] border border-card-border p-2.5 text-left text-ink shadow-[0_30px_80px_rgba(40,30,80,0.18)]"
+      className="app-light wash flex gap-2.5 rounded-[22px] border border-white/60 p-2.5 text-left shadow-[0_40px_100px_-20px_rgba(20,10,60,0.55)] ring-1 ring-black/10"
     >
       <Sidebar />
       <List />
