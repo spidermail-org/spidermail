@@ -1,6 +1,7 @@
 import Foundation
 import SpiderStore
 import Testing
+@testable import SpiderNet
 @testable import SpiderSync
 
 @Suite struct UnsubscribeTests {
@@ -110,33 +111,33 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
     /// API -> the only files allowed to use it (each records to the ledger).
+    /// The one module that may open connections. Each file in it that does records to the ledger.
+    static let net = "Sources/SpiderNet/"
+
+    /// APIs that open a connection: allowed anywhere inside `net`, nowhere else.
+    static let connecting = ["URLSession", "IMAPServer(", "SMTPServer(", "NWConnection", "NWListener"]
+
+    /// Other APIs -> the only files allowed to use them, each for the reason given.
     static let allowlist: [String: Set<String>] = [
-        // AnthropicProvider.swift: AI calls to the provider the user chose; each is recorded (kind "ai").
-        // UpdateCheck.swift: one GET of the site's release list, only when the user asks (kind "update").
-        "URLSession": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift",
-                       "Sources/SpiderSync/UpdateCheck.swift"],
-        "IMAPServer(": ["Sources/SpiderSync/SwiftMailIMAPSession.swift"],
-        "SMTPServer(": ["Sources/SpiderSync/SwiftMailSMTPTransport.swift"],
-        "WKWebView(": ["App/SpiderMail/Views/MessageWebView.swift"],
-        // AttachmentFiles.swift: opens local files it wrote itself (checked), never a URL.
-        "NSWorkspace.shared.open": ["App/SpiderMail/BrowserHandoff.swift", "App/SpiderMail/AttachmentFiles.swift"],
-        // OAuth.swift: the sign-in redirect receiver, bound to 127.0.0.1 only (inbound, local).
-        "NWConnection": ["Sources/SpiderSync/OAuth.swift"], "NWListener": ["Sources/SpiderSync/OAuth.swift"], "NWBrowser": [], "CFSocket": [], "CFStream": [],
-        "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [], "contentsOf: URL(string": [],
-        "URLRequest": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift",
-                       "Sources/SpiderSync/UpdateCheck.swift"],
+        // Request values handed to LedgeredHTTP (which records, then sends). Building one connects to nothing.
+        "URLRequest": ["Sources/SpiderAI/AnthropicProvider.swift"],
+        // The reader's web view: JavaScript off, a content rule list on every load, hosts recorded by AppModel.
         "WKWebView": ["App/SpiderMail/Views/MessageWebView.swift"],
+        // BrowserHandoff records the link, then hands it to the browser. AttachmentFiles opens local
+        // files it wrote itself (checked), never a URL.
+        "NSWorkspace.shared.open": ["App/SpiderMail/BrowserHandoff.swift", "App/SpiderMail/AttachmentFiles.swift"],
         // ConnectivityWatcher.swift: watches whether a network exists; it connects to nothing.
         "NWPathMonitor": ["App/SpiderMail/ConnectivityWatcher.swift"],
-        "import Network": ["Sources/SpiderSync/OAuth.swift", "App/SpiderMail/ConnectivityWatcher.swift"],
+        "import Network": ["App/SpiderMail/ConnectivityWatcher.swift"],
         // RootView.swift: Quick Look of an attachment copy; AppModel refuses web and program files first.
         "quickLookPreview": ["App/SpiderMail/Views/RootView.swift"], "QLPreview": [],
-        // Only the adapters and the offline MIME readers may see SwiftMail.
-        "import SwiftMail": ["Sources/SpiderSync/SwiftMailIMAPSession.swift", "Sources/SpiderSync/SwiftMailSMTPTransport.swift",
-                             "Sources/SpiderSync/InlineImages.swift", "Sources/SpiderSync/CalendarInvite.swift",
+        // Outside the net module SwiftMail is a MIME parser for mail that is already stored.
+        "import SwiftMail": ["Sources/SpiderSync/InlineImages.swift", "Sources/SpiderSync/CalendarInvite.swift",
                              "Sources/SpiderSync/AccountSyncer.swift", "Sources/SpiderSync/ComposeFactory.swift",
                              "Sources/SpiderSync/Attachments.swift"],
         // Ways to reach the network (or start something that does) that nothing uses today.
+        "NWBrowser": [], "CFSocket": [], "CFStream": [], "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [],
+        "contentsOf: URL(string": [],
         "NSSharingService": [], "openURL": [], "Link(destination": [], "AsyncImage": [], "ASWebAuthenticationSession": [],
         "SFSafari": [], "Process(": [], "NSTask": [], "socket(": [], "NetService": [], "import CloudKit": [], "import NIO": [],
         "NSWorkspace.shared.openApplication": [], "URLCache.shared": [], "HTTPCookieStorage.shared": [], "AVPlayer": [],
@@ -165,11 +166,52 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         var violations: [String] = []
         for (path, text) in files {
             let code = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-            for (api, allowed) in Self.allowlist where code.contains(api) && !allowed.contains(path) {
+            let inNet = path.hasPrefix(Self.net)
+            for api in Self.connecting where code.contains(api) && !inNet {
+                violations.append("\(path) uses \(api): connections are opened only in \(Self.net)")
+            }
+            for (api, allowed) in Self.allowlist where code.contains(api) && !inNet && !allowed.contains(path) {
                 violations.append("\(path) uses \(api)")
             }
         }
         #expect(violations.isEmpty, "Networking outside the ledger boundary:\n\(violations.joined(separator: "\n"))")
+    }
+
+    /// Inside the net module, a file that opens outgoing connections must write to the ledger itself.
+    /// OAuth.swift is absent on purpose: its only socket is the sign-in receiver, which listens on
+    /// 127.0.0.1 for the browser's redirect; its outgoing requests go through LedgeredHTTP.
+    @Test func everyConnectingFileRecordsToTheLedger() throws {
+        let outgoing = ["URLSession(", "IMAPServer(", "SMTPServer(", "NWConnection("]
+        var checked = 0
+        for (path, text) in try Self.sourceFiles() where path.hasPrefix(Self.net) {
+            guard outgoing.contains(where: text.contains) else { continue }
+            checked += 1
+            #expect(text.contains("ledger?.record(") || text.contains("ledger.record("), "\(path) opens connections but never records to the ledger")
+        }
+        #expect(checked >= 3, "expected the HTTP client and the IMAP and SMTP adapters; found \(checked)")
+    }
+
+    /// The modules that must never connect cannot even see the net module: the package does not
+    /// give it to them, and this keeps anyone from adding it quietly. The MCP server and the
+    /// `spider` command are built from these, which is why they cannot open a connection.
+    @Test func offlineModulesDoNotDependOnTheNetModule() throws {
+        for (path, text) in try Self.sourceFiles() {
+            guard ["Sources/SpiderStore/", "Sources/SpiderPrivacy/", "Sources/SpiderSync/", "Sources/SpiderMCP/", "Sources/SpiderTUI/"].contains(where: path.hasPrefix) else { continue }
+            #expect(!text.contains("import SpiderNet"), "\(path) imports SpiderNet")
+        }
+        let manifest = try String(contentsOf: Self.root.appendingPathComponent("Package.swift"), encoding: .utf8)
+        for module in ["SpiderStore", "SpiderPrivacy", "SpiderSync", "SpiderMCP", "SpiderTUI"] {
+            // The target's own declaration (".target(" then its name), not the product list above it.
+            var declaration: Range<String.Index>?
+            var from = manifest.startIndex
+            while let found = manifest.range(of: "name: \"\(module)\"", range: from..<manifest.endIndex) {
+                if manifest[..<found.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".target(") { declaration = found; break }
+                from = found.upperBound
+            }
+            let rest = manifest[try #require(declaration, "no target named \(module) in Package.swift").upperBound...]
+            let end = rest.range(of: ".target(")?.lowerBound ?? rest.range(of: ".executableTarget(")?.lowerBound ?? rest.endIndex
+            #expect(!rest[..<end].contains("\"SpiderNet\""), "\(module) must not depend on SpiderNet")
+        }
     }
 
     @Test func noAnalyticsOrCrashReporting() throws {

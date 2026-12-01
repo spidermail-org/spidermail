@@ -1,5 +1,6 @@
 import Foundation
 import SpiderStore
+import SpiderSync
 
 /// Records every outbound connection spider-mail makes, and every hand-off to the browser,
 /// into the encrypted store, so the user can see exactly where the app connected.

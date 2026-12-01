@@ -1,4 +1,5 @@
 import Foundation
+import SpiderNet
 import SpiderSync
 
 /// Non-secret account settings, stored as JSON in Application Support.

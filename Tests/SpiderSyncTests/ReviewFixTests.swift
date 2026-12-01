@@ -1,6 +1,7 @@
 import Foundation
 import SpiderStore
 import Testing
+@testable import SpiderNet
 @testable import SpiderSync
 
 /// Regressions for defects found in the 2026-12-01 whole-codebase review.

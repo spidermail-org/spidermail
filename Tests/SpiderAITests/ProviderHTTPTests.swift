@@ -1,5 +1,6 @@
 import Foundation
 import SpiderStore
+import SpiderNet
 import SpiderSync
 import Testing
 @testable import SpiderAI
@@ -29,19 +30,22 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
 }
 
 @Suite(.serialized) struct ProviderHTTPTests {
-    let session: URLSession
     let store: MailStore
     let ledger: NetworkLedger
 
     init() throws {
-        let config = URLSessionConfiguration.ephemeral
-        config.protocolClasses = [AIStubProtocol.self]
-        session = URLSession(configuration: config)
         AIStubProtocol.responses = []; AIStubProtocol.requests = []; AIStubProtocol.bodies = []
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-ai-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
         ledger = NetworkLedger(store: store)
+    }
+
+    /// The app's HTTP client, answered by the stub instead of the network.
+    func http(_ ledger: NetworkLedger?) -> LedgeredHTTP {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AIStubProtocol.self]
+        return LedgeredHTTP(ledger: ledger, configuration: config)
     }
 
     func body(_ i: Int = 0) throws -> AnyJSON { try JSONDecoder().decode(AnyJSON.self, from: AIStubProtocol.bodies[i]) }
@@ -50,7 +54,7 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
 
     @Test func anthropicRequestShape() async throws {
         AIStubProtocol.responses = [(200, Self.ok, [:])]
-        let p = AnthropicProvider(apiKey: "sk-test", session: session, ledger: ledger)
+        let p = AnthropicProvider(apiKey: "sk-test", http: http(ledger))
         let out = try await p.respond(AIRequest(system: "sys", prompt: "mail", schema: MailAI.repliesSchema, maxTokens: 800, purpose: "Reply suggestions: 1 message, 90 characters"))
         #expect(out == "Short summary.")   // thinking blocks skipped
         let r = try #require(AIStubProtocol.requests.first)
@@ -72,7 +76,7 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
     }
 
     @Test func anthropicErrorsAndRefusal() async throws {
-        let p = AnthropicProvider(apiKey: "bad", session: session, ledger: nil)
+        let p = AnthropicProvider(apiKey: "bad", http: http(nil))
         let req = AIRequest(system: "s", prompt: "p", purpose: "x")
         AIStubProtocol.responses = [(401, #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#, [:])]
         await #expect(throws: AIError.rejectedKey) { try await p.respond(req) }
@@ -89,7 +93,7 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
 
     @Test func modelsWithoutFallbacksDoNotSendThem() async throws {
         AIStubProtocol.responses = [(200, Self.ok, [:])]
-        _ = try await AnthropicProvider(apiKey: "k", model: "claude-haiku-5-5", session: session, ledger: nil)
+        _ = try await AnthropicProvider(apiKey: "k", model: "claude-haiku-5-5", http: http(nil))
             .respond(AIRequest(system: "s", prompt: "p", purpose: "x"))
         #expect(AIStubProtocol.requests.first?.value(forHTTPHeaderField: "anthropic-beta") == nil)
         #expect(try body()["fallbacks"] == nil)
@@ -98,7 +102,7 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
 
     @Test func openAICompatibleLocalAndRemote() async throws {
         AIStubProtocol.responses = [(200, #"{"choices":[{"message":{"role":"assistant","content":"{\"replies\":[\"ok\"]}"},"finish_reason":"stop"}]}"#, [:])]
-        let local = OpenAICompatibleProvider(baseURL: URL(string: "http://127.0.0.1:11434/v1")!, apiKey: nil, model: "llama3.2", session: session, ledger: ledger)
+        let local = OpenAICompatibleProvider(baseURL: URL(string: "http://127.0.0.1:11434/v1")!, apiKey: nil, model: "llama3.2", http: http(ledger))
         #expect(local.isLocal && local.destination == "127.0.0.1:11434")
         let out = try await local.respond(AIRequest(system: "s", prompt: "p", schema: MailAI.repliesSchema, purpose: "Reply suggestions"))
         #expect(out.contains("replies"))
@@ -109,9 +113,9 @@ final class AIStubProtocol: URLProtocol, @unchecked Sendable {
         #expect(try store.networkEvents().first?.host == "127.0.0.1")   // local servers are in the ledger too
 
         // A remote endpoint must be https.
-        let plain = OpenAICompatibleProvider(baseURL: URL(string: "http://example.com/v1")!, apiKey: "k", model: "m", session: session, ledger: nil)
+        let plain = OpenAICompatibleProvider(baseURL: URL(string: "http://example.com/v1")!, apiKey: "k", model: "m", http: http(nil))
         await #expect(throws: AIError.self) { try await plain.respond(AIRequest(system: "s", prompt: "p", purpose: "x")) }
-        let noModel = OpenAICompatibleProvider(baseURL: URL(string: "https://api.example.com/v1")!, apiKey: "k", model: "", session: session, ledger: nil)
+        let noModel = OpenAICompatibleProvider(baseURL: URL(string: "https://api.example.com/v1")!, apiKey: "k", model: "", http: http(nil))
         await #expect(throws: AIError.self) { try await noModel.respond(AIRequest(system: "s", prompt: "p", purpose: "x")) }
     }
 }

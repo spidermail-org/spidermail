@@ -1,5 +1,6 @@
 import Foundation
 import SpiderStore
+import SpiderNet
 import SpiderSync
 import SwiftMail
 import Testing

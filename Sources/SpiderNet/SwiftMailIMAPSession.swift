@@ -1,4 +1,5 @@
 import Foundation
+import SpiderSync
 import SwiftMail
 
 /// `IMAPSession` on top of SwiftMail's `IMAPServer`. The only file in SpiderSync that

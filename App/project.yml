@@ -65,6 +65,8 @@ targets:
       - package: SpiderKit
         product: SpiderSync
       - package: SpiderKit
+        product: SpiderNet
+      - package: SpiderKit
         product: SpiderStore
       - package: SpiderKit
         product: SpiderPrivacy

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import SpiderNet
 @testable import SpiderSync
 
 @Suite struct UpdateCheckTests {

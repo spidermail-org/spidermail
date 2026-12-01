@@ -1,5 +1,5 @@
 import Foundation
-import SpiderSync
+import SpiderNet
 
 /// Claude through the Messages API with the user's own API key. No SDK exists for Swift, so this
 /// is raw HTTP as documented: `x-api-key`, `anthropic-version`, JSON body.
@@ -13,13 +13,12 @@ public struct AnthropicProvider: AIProvider {
     let model: String
     /// Thinking depth. Summaries and short replies do well at "low".
     let effort: String
-    let session: URLSession
-    let ledger: NetworkLedger?
+    let http: LedgeredHTTP
 
-    public init(apiKey: String, model: String = Self.defaultModel, effort: String = "low",
-                session: URLSession = .ephemeralAI, ledger: NetworkLedger?) {
+    /// `http` is the app's ledgered client; every call is recorded there (kind "ai") before it is sent.
+    public init(apiKey: String, model: String = Self.defaultModel, effort: String = "low", http: LedgeredHTTP) {
         self.apiKey = apiKey; self.model = model.isEmpty ? Self.defaultModel : model; self.effort = effort
-        self.session = session; self.ledger = ledger
+        self.http = http
     }
 
     public var destination: String { "api.anthropic.com" }
@@ -48,8 +47,7 @@ public struct AnthropicProvider: AIProvider {
         if Self.fallbackModels.contains(model) { http.setValue("server-side-fallback-2026-07-01", forHTTPHeaderField: "anthropic-beta") }
         http.httpBody = try JSONEncoder().encode(body(request))
 
-        ledger?.record(.ai, host: "api.anthropic.com", port: 443, encrypted: true, accountID: nil, detail: "\(request.purpose) (\(model))")
-        let (data, response) = try await AIHTTP.send(http, session: session)
+        let (data, response) = try await AIHTTP.send(http, through: self.http, detail: "\(request.purpose) (\(model))")
         let json = try? JSONDecoder().decode(AnyJSON.self, from: data)
         guard (200..<300).contains(response.statusCode) else {
             if response.statusCode == 401 { throw AIError.rejectedKey }
@@ -78,15 +76,14 @@ public struct OpenAICompatibleProvider: AIProvider {
     let baseURL: URL
     let apiKey: String?
     let model: String
-    let session: URLSession
-    let ledger: NetworkLedger?
+    let http: LedgeredHTTP
 
-    public init(baseURL: URL, apiKey: String?, model: String, session: URLSession = .ephemeralAI, ledger: NetworkLedger?) {
+    public init(baseURL: URL, apiKey: String?, model: String, http: LedgeredHTTP) {
         self.baseURL = baseURL; self.apiKey = apiKey?.isEmpty == true ? nil : apiKey; self.model = model
-        self.session = session; self.ledger = ledger
+        self.http = http
     }
 
-    public var isLocal: Bool { ["127.0.0.1", "localhost", "::1"].contains(baseURL.host?.lowercased() ?? "") }
+    public var isLocal: Bool { LedgeredHTTP.isThisMac(baseURL.host ?? "") }
     public var destination: String { baseURL.host.map { h in baseURL.port.map { "\(h):\($0)" } ?? h } ?? baseURL.absoluteString }
     public var isOnDevice: Bool { false }  // a local server is still a connection (and is in the ledger)
 
@@ -107,9 +104,7 @@ public struct OpenAICompatibleProvider: AIProvider {
         body["messages"] = [["role": "system", "content": .string(system)], ["role": "user", "content": .string(request.prompt)]]
         http.httpBody = try JSONEncoder().encode(AnyJSON.object(body))
 
-        ledger?.record(.ai, host: baseURL.host ?? "?", port: baseURL.port ?? (baseURL.scheme == "https" ? 443 : 80),
-                       encrypted: baseURL.scheme == "https", accountID: nil, detail: "\(request.purpose) (\(model))")
-        let (data, response) = try await AIHTTP.send(http, session: session)
+        let (data, response) = try await AIHTTP.send(http, through: self.http, detail: "\(request.purpose) (\(model))")
         let json = try? JSONDecoder().decode(AnyJSON.self, from: data)
         guard (200..<300).contains(response.statusCode) else {
             if response.statusCode == 401 { throw AIError.rejectedKey }
@@ -124,40 +119,21 @@ public struct OpenAICompatibleProvider: AIProvider {
 
 enum AIHTTP {
     /// Sends once, and once more after a short wait on rate limits and overloads (429, 5xx, 529).
-    static func send(_ request: URLRequest, session: URLSession) async throws -> (Data, HTTPURLResponse) {
+    /// Each attempt goes through the ledgered client, so each is recorded. Redirects are refused:
+    /// one would carry the mail text and the key header to a host the user did not choose.
+    static func send(_ request: URLRequest, through http: LedgeredHTTP, detail: String) async throws -> (Data, HTTPURLResponse) {
         for attempt in 0..<2 {
-            let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else { throw AIError.badResponse("no HTTP response") }
-            let retryable = http.statusCode == 429 || http.statusCode >= 500
+            let (data, response) = try await http.send(request, kind: .ai, detail: detail)
+            let retryable = response.statusCode == 429 || response.statusCode >= 500
             if retryable, attempt == 0 {
                 // The server's number, kept between 0 and 10 s (a huge or negative value must not hang or trap).
-                let asked = Double(http.value(forHTTPHeaderField: "retry-after") ?? "") ?? 2
+                let asked = Double(response.value(forHTTPHeaderField: "retry-after") ?? "") ?? 2
                 let wait = asked.isFinite ? max(0, min(asked, 10)) : 2
                 try await Task.sleep(for: .seconds(wait))
                 continue
             }
-            return (data, http)
+            return (data, response)
         }
         throw AIError.badResponse("unreachable")
-    }
-}
-
-extension URLSession {
-    /// No cookies, no cache, no stored credentials: each AI call stands alone.
-    public static let ephemeralAI: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    }()
-}
-
-/// A redirect would carry the mail text, and the key header, to a host the user did not choose
-/// and the ledger did not record. AI endpoints answer directly; a redirect is refused and
-/// surfaces as its 3xx status.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import SpiderPrivacy
 import SpiderStore
+import SpiderNet
 import SpiderSync
 
 // Syncs one folder of a real (or test) account into a throwaway encrypted store and reports

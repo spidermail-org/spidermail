@@ -4,6 +4,7 @@ import Observation
 import SpiderAI
 import SpiderPrivacy
 import SpiderStore
+import SpiderNet
 import SpiderSync
 
 /// A place in the sidebar: every account's inbox merged, or one folder of one account.

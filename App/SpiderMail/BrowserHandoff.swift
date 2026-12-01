@@ -1,4 +1,5 @@
 import AppKit
+import SpiderNet
 import SpiderSync
 
 /// The only place the app hands a URL to the default browser. Recorded in the ledger, because

@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "SpiderPrivacy", targets: ["SpiderPrivacy"]),
         .library(name: "SpiderStore", targets: ["SpiderStore"]),
         .library(name: "SpiderSync", targets: ["SpiderSync"]),
+        .library(name: "SpiderNet", targets: ["SpiderNet"]),
         .library(name: "SpiderAI", targets: ["SpiderAI"]),
         .library(name: "SpiderTUI", targets: ["SpiderTUI"]),
         .library(name: "SpiderMCP", targets: ["SpiderMCP"]),
@@ -35,7 +36,8 @@ let package = Package(
             name: "SpiderStore",
             dependencies: [.product(name: "GRDB", package: "GRDB")]
         ),
-        // Sync engine and our IMAP facade; SwiftMail only appears behind IMAPSession.
+        // Sync engine, outbox and message logic over our own IMAPSession / SMTPTransport protocols.
+        // It opens no connection: SwiftMail is used here only to parse MIME that is already stored.
         .target(
             name: "SpiderSync",
             dependencies: [
@@ -44,10 +46,18 @@ let package = Package(
                 .product(name: "Logging", package: "swift-log"),
             ]
         ),
+        // Everything that opens a connection, and nothing else: the IMAP and SMTP adapters, sign-in
+        // (OAuth), one-click unsubscribe, the update check and the one HTTP client, each of which
+        // writes to the network ledger before it connects. NetworkBoundaryTests keeps networking
+        // APIs out of every other module.
+        .target(
+            name: "SpiderNet",
+            dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]
+        ),
         // AI features (summaries, reply suggestions, rewrite, translate) over interchangeable
         // providers: on-device (Apple), a local model server, or a cloud API with the user's key.
         // Off by default; cloud calls are recorded in the network ledger.
-        .target(name: "SpiderAI", dependencies: ["SpiderSync", "SpiderStore"]),
+        .target(name: "SpiderAI", dependencies: ["SpiderNet", "SpiderSync", "SpiderStore"]),
         // Terminal UI building blocks (text width, frames, keys, raw mode). No mail logic; the app
         // draws its terminal client with these (`Spider Mail --tui`).
         .target(name: "SpiderTUI"),
@@ -57,17 +67,17 @@ let package = Package(
         // CLI: sync a real or test account into a throwaway encrypted store and report.
         .executableTarget(
             name: "SpiderSpike",
-            dependencies: ["SpiderSync", "SpiderStore", "SpiderPrivacy"]
+            dependencies: ["SpiderNet", "SpiderSync", "SpiderStore", "SpiderPrivacy"]
         ),
         .testTarget(name: "SpiderPrivacyTests", dependencies: ["SpiderPrivacy"]),
         .testTarget(name: "SpiderStoreTests", dependencies: ["SpiderStore"]),
-        .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderStore"]),
-        .testTarget(name: "SpiderAITests", dependencies: ["SpiderAI", "SpiderSync", "SpiderStore"]),
+        .testTarget(name: "SpiderSyncTests", dependencies: ["SpiderSync", "SpiderNet", "SpiderStore"]),
+        .testTarget(name: "SpiderAITests", dependencies: ["SpiderAI", "SpiderNet", "SpiderSync", "SpiderStore"]),
         .testTarget(name: "SpiderTUITests", dependencies: ["SpiderTUI"]),
         .testTarget(name: "SpiderMCPTests", dependencies: ["SpiderMCP", "SpiderStore", "SpiderSync"]),
         .testTarget(
             name: "SpiderIntegrationTests",
-            dependencies: ["SpiderSync", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]
+            dependencies: ["SpiderSync", "SpiderNet", "SpiderStore", .product(name: "SwiftMail", package: "SwiftMail")]
         ),
         .testTarget(
             name: "SpiderMIMEEvalTests",

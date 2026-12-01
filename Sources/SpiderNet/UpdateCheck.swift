@@ -26,21 +26,12 @@ public struct UpdateChecker: Sendable {
     public struct Failed: Error, Equatable, CustomStringConvertible { public let description: String }
 
     let host: String
-    let ledger: NetworkLedger?
-    let configuration: URLSessionConfiguration
+    let http: LedgeredHTTP
 
     /// `host` is the site's host name ("spidermail.example"), nothing else.
     public init(host: String, ledger: NetworkLedger?, configuration: URLSessionConfiguration = .ephemeral) {
         self.host = host
-        self.ledger = ledger
-        let config = configuration
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        config.urlCredentialStorage = nil
-        config.timeoutIntervalForRequest = 20
-        self.configuration = config
+        http = LedgeredHTTP(ledger: ledger, configuration: configuration, timeout: 20)
     }
 
     public var listURL: URL? { Self.url(host: host, path: "/releases.json") }
@@ -57,17 +48,14 @@ public struct UpdateChecker: Sendable {
 
     public func check(currentVersion: String) async throws -> UpdateResult {
         guard let url = listURL else { throw Failed(description: "This build has no update address.") }
-        ledger?.record(.update, host: url.host ?? host, port: 443, encrypted: true, accountID: nil,
-                       detail: "Check for updates (you asked): the list of published versions")
         var request = URLRequest(url: url)
         request.setValue("Spider Mail", forHTTPHeaderField: "User-Agent")  // no version, no system details
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("en", forHTTPHeaderField: "Accept-Language")       // not the system's language list
-        let session = URLSession(configuration: configuration, delegate: RefuseRedirects(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw Failed(description: "The site answered with status \((response as? HTTPURLResponse)?.statusCode ?? 0).")
+        let (data, response) = try await http.send(request, kind: .update,
+                                                   detail: "Check for updates (you asked): the list of published versions")
+        guard response.statusCode == 200 else {
+            throw Failed(description: "The site answered with status \(response.statusCode).")
         }
         guard data.count <= 1_000_000 else { throw Failed(description: "The site's answer is not a release list.") }
         return try Self.result(from: data, currentVersion: currentVersion)
@@ -111,14 +99,5 @@ public struct UpdateChecker: Sendable {
             if l != r { return l < r ? .orderedAscending : .orderedDescending }
         }
         return .orderedSame
-    }
-}
-
-/// The list is one static file on one host. A redirect would take the request somewhere the
-/// ledger did not record.
-final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
     }
 }

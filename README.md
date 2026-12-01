@@ -26,11 +26,11 @@ Status: beta. It is used daily by its author; expect rough edges.
 
 | Claim | Where it is enforced |
 |---|---|
-| The app connects only where it says | Every connection is written to the network ledger (`Sources/SpiderSync/NetworkLedger.swift`), shown in Window > Network Activity. |
-| No code can skip the ledger unnoticed | `NetworkBoundaryTests` (`Tests/SpiderSyncTests/PrivacyBoundaryTests.swift`) fails the build if a networking API appears outside a short list of files, or if an analytics or crash SDK is imported. |
+| The app connects only where it says | Every connection is written to the network ledger (`Sources/SpiderNet/NetworkLedger.swift`), shown in Window > Network Activity. |
+| No code can skip the ledger unnoticed | All connecting code is in one module, `Sources/SpiderNet`, whose HTTP client records each request before sending it. `NetworkBoundaryTests` (`Tests/SpiderSyncTests/PrivacyBoundaryTests.swift`) fails the build if a networking API appears in any other module, if a connecting file does not record, or if an analytics or crash SDK is imported. |
 | Mail is encrypted on disk | One SQLCipher database, key in the macOS Keychain (`Sources/SpiderStore/MailStore.swift`). |
 | Senders cannot tell when you read mail | Remote content is blocked by `MailHTMLPipeline` (`Sources/SpiderPrivacy`) and again by the web view's rule list (`App/SpiderMail/Views/MessageWebView.swift`). Tracking images are removed even after Load Images. |
-| No telemetry, no account, no update pings | There is no such code. "Check for Updates" makes one request, only when you click it (`Sources/SpiderSync/UpdateCheck.swift`). |
+| No telemetry, no account, no update pings | There is no such code. "Check for Updates" makes one request, only when you click it (`Sources/SpiderNet/UpdateCheck.swift`). |
 | The shipped app has only the entitlements it needs | `dev/release.sh` fails if the signed app has any entitlement beyond sandbox, outgoing network, the sign-in loopback and user-selected files. |
 
 Known limits, stated plainly:
@@ -77,7 +77,8 @@ password.
 
 | Path | What |
 |---|---|
-| `Sources/SpiderSync` | IMAP sync, outbox, sending, OAuth, network ledger |
+| `Sources/SpiderNet` | The only module that opens connections: IMAP, SMTP, sign-in, unsubscribe, update check, network ledger |
+| `Sources/SpiderSync` | Sync engine, outbox, sending queue, compose and message logic; opens no connection |
 | `Sources/SpiderStore` | Encrypted store, search, threading, classification |
 | `Sources/SpiderPrivacy` | HTML sanitising, tracker removal, link cleaning, sender verification |
 | `Sources/SpiderAI` | AI providers and prompts |

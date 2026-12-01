@@ -1,4 +1,5 @@
 import Foundation
+import SpiderSync
 import SwiftMail
 
 /// `SMTPTransport` on SwiftMail's `SMTPServer`: one connection per send (simple, and a send is

@@ -216,7 +216,7 @@ public struct FolderWatch: Sendable {
 
 extension RemoteHeader {
     /// Returns a copy changed by `update` (for optional fields set after construction).
-    func with(_ update: (inout RemoteHeader) -> Void) -> RemoteHeader {
+    public func with(_ update: (inout RemoteHeader) -> Void) -> RemoteHeader {
         var copy = self
         update(&copy)
         return copy

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SpiderSync
 import Network
 
 /// OAuth 2.0 authorization code flow with PKCE for a public (secret-less) desktop client,
@@ -120,19 +121,11 @@ public struct OAuthError: Error, Equatable, CustomStringConvertible {
 /// Code exchange and refresh. Ephemeral, cookie-free session; every request is in the ledger.
 public struct OAuthClient: Sendable {
     let provider: OAuthProvider
-    let ledger: NetworkLedger?
-    let configuration: URLSessionConfiguration
+    let http: LedgeredHTTP
 
     public init(provider: OAuthProvider, ledger: NetworkLedger?, configuration: URLSessionConfiguration = .ephemeral) {
         self.provider = provider
-        self.ledger = ledger
-        let config = configuration
-        config.httpCookieAcceptPolicy = .never
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 30
-        self.configuration = config
+        http = LedgeredHTTP(ledger: ledger, configuration: configuration, timeout: 30)
     }
 
     public func exchange(code: String, verifier: String, redirectURI: String, now: Date = Date()) async throws -> OAuthTokens {
@@ -160,17 +153,14 @@ public struct OAuthClient: Sendable {
     }
 
     func tokenRequest(_ form: [String: String], detail: String, now: Date) async throws -> OAuthTokens {
-        ledger?.record(.oauth, host: provider.tokenURL.host ?? "", port: 443, encrypted: true, accountID: nil, detail: detail)
         var request = URLRequest(url: provider.tokenURL)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(Self.formEncode(form).utf8)
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await http.send(request, kind: .oauth, detail: detail)
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-        guard (response as? HTTPURLResponse)?.statusCode == 200, let access = json["access_token"] as? String else {
-            let reason = (json["error_description"] as? String) ?? (json["error"] as? String) ?? "status \((response as? HTTPURLResponse)?.statusCode ?? 0)"
+        guard response.statusCode == 200, let access = json["access_token"] as? String else {
+            let reason = (json["error_description"] as? String) ?? (json["error"] as? String) ?? "status \(response.statusCode)"
             throw OAuthError("\(provider.name) sign-in failed: \(reason)")
         }
         let expiresIn = (json["expires_in"] as? Double) ?? Double(json["expires_in"] as? String ?? "") ?? 3600
