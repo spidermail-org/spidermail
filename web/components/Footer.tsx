@@ -5,7 +5,7 @@ import { SOURCE_URL } from "@/lib/site";
 import { MarkIcon } from "./icons";
 
 const COLUMNS = [
-  { title: "Product", links: [["/#privacy", "Privacy"], ["/#features", "Features"], ["/#more", "Terminal, AI and agents"], ["/download", "Download"]] },
+  { title: "Product", links: [["/#privacy", "Privacy"], ["/#features", "Features"], ["/#more", "Terminal, AI and agents"], ["/#download", "Download"]] },
   { title: "Details", links: [["/#specs", "Requirements"], ["/#faq", "FAQ"], ["/privacy", "Privacy policy"]] },
 ];
 

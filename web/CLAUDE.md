@@ -60,6 +60,30 @@ entitlements `dev/release.sh` allows. A single-column grid needs `grid-cols-1`, 
 the page on phones. `/download` links are plain `<a>`, never `next/link` (prefetch would follow the
 redirect to the disk image).
 
+## Deploying (same server and shared proxy as macroom)
+
+Live at https://spidermail.app, behind Cloudflare. On the server the repo is `~/apps/spidermail`
+(a clone of origin); nginx is the shared `nginx-proxy` in `~/apps/nginx`. Change code here, commit,
+push, then on the server:
+
+```sh
+cd ~/apps/spidermail && git pull && cd web && docker compose --env-file .env.local up -d --build
+```
+
+Never edit files on the server (conflicts on the next pull). The only server-only files are
+`web/.env.local` (gitignored: NEXT_PUBLIC_SITE_URL, optional NEXT_PUBLIC_CONTACT_EMAIL,
+NEXT_PUBLIC_SOURCE_URL, NEXT_PUBLIC_DOWNLOADS_OPEN) and the nginx copy of `deploy/spidermail.app.conf`.
+
+**Downloads are closed** until `NEXT_PUBLIC_DOWNLOADS_OPEN=1` (`lib/site.ts`): buttons say "Coming
+soon", `/download` says "Not published yet", no release is shown. `public/releases.json` is still
+served as a file (the app's update check reads it), but its disk image is not on the server. To
+open: mount a releases folder into nginx-proxy and enable the `/releases/` block in the conf (see
+its last comment), copy the disk image there, set the variable, rebuild.
+
+Because Cloudflare is in front, the "This website" section of `/privacy` names it. Keep Cloudflare
+features that inject scripts or cookies (Web Analytics, Rocket Loader, email obfuscation, bot
+challenges) off, or the footer's "no cookies, nothing from another server" stops being true.
+
 ## Releasing
 
 1. `NOTARY_PROFILE=<profile> dev/release.sh` (repo root): builds, audits, notarizes, then copies the DMG

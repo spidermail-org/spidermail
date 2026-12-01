@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { DOWNLOADS_OPEN } from "@/lib/site";
+
 import { MarkIcon } from "./icons";
 
 const LINKS = [
@@ -29,9 +31,11 @@ export default function Nav() {
             </li>
           ))}
         </ul>
-        <a href="/download" className="btn btn-primary ml-auto h-full px-4 text-[13.5px] sm:ml-2">
-          Download
-        </a>
+        {DOWNLOADS_OPEN ? (
+          <a href="/download" className="btn btn-primary ml-auto h-full px-4 text-[13.5px] sm:ml-2">Download</a>
+        ) : (
+          <Link href="/#download" className="btn btn-primary ml-auto h-full px-4 text-[13.5px] sm:ml-2">Coming soon</Link>
+        )}
       </nav>
     </header>
   );

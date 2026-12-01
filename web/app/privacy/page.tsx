@@ -220,8 +220,9 @@ export default function PrivacyPolicy() {
 
         <Section id="site" title="This website">
           <p>
-            This site sets no cookies, uses no analytics and loads nothing from any other server. Like any web server, the one
-            that hosts it keeps ordinary access logs (IP address, time and the file requested), which are used only to keep the
+            This site sets no cookies, uses no analytics and loads nothing from any other server. It is served through Cloudflare, a
+            network provider that sits in front of our server, so Cloudflare handles each request too. Like any web server, ours
+            keeps ordinary access logs (IP address, time and the file requested), which are used only to keep the
             site running. Downloading the app or checking for updates appears in those logs like any other request.
           </p>
         </Section>

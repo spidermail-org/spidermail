@@ -1,3 +1,5 @@
+import { DOWNLOADS_OPEN } from "@/lib/site";
+
 import { PlusIcon } from "./icons";
 import SectionHeader from "./SectionHeader";
 
@@ -14,12 +16,13 @@ const QUESTIONS = [
 ];
 
 export default function Faq() {
+  const questions = DOWNLOADS_OPEN ? QUESTIONS : QUESTIONS.filter((x) => !x.q.includes("download"));
   return (
     <section id="faq" className="py-28">
       <div className="mx-auto max-w-[820px] px-5">
         <SectionHeader eyebrow="Good to know" title="Questions," muted="answered plainly." />
         <div className="tile mt-14 divide-y px-6 sm:px-8">
-          {QUESTIONS.map((x) => (
+          {questions.map((x) => (
             <details key={x.q} className="group py-5">
               <summary className="type-headline flex cursor-pointer list-none items-center justify-between gap-6 text-[16.5px] [&::-webkit-details-marker]:hidden">
                 {x.q}

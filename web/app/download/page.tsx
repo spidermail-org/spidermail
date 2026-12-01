@@ -29,8 +29,8 @@ export default async function DownloadPage() {
       <main className="mx-auto flex min-h-[70vh] max-w-[560px] flex-col justify-center px-5 py-24">
         <h1 className="type-display text-[clamp(1.75rem,4vw,2.5rem)]">Not published yet.</h1>
         <p className="type-body mt-4 text-[17px] text-ink-secondary">
-          The first release of Spider Mail is not available to download yet. It will be here once
-          Apple has notarized it.
+          The first release of Spider Mail is not available to download yet. It is being
+          tested and will be here when it is ready.
         </p>
         <p className="type-body mt-6 text-[14px]">
           <Link href="/" className="text-accent hover:underline">Back to the site</Link>

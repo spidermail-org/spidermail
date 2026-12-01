@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import { RELEASES_PATH } from "./site";
+import { DOWNLOADS_OPEN, RELEASES_PATH } from "./site";
 
 /**
  * Published releases, newest first, from `public/releases.json`.
@@ -51,7 +51,9 @@ export async function releases(): Promise<Release[]> {
   }
 }
 
+/** The release the site offers: none while downloads are closed (see DOWNLOADS_OPEN). */
 export async function latestRelease(): Promise<Release | null> {
+  if (!DOWNLOADS_OPEN) return null;
   return (await releases())[0] ?? null;
 }
 

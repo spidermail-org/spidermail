@@ -14,5 +14,13 @@ export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || null;
 /** Shown on the privacy page when set. Not written into the code: it is somebody's address. */
 export const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || null;
 
+/**
+ * Whether the site hands out the app. Off until the build has been tested: the site can be live
+ * before the app is. Off, every Download button says "Coming soon", /download says "Not published
+ * yet" and no release is shown, whatever public/releases.json lists. Set NEXT_PUBLIC_DOWNLOADS_OPEN=1
+ * (a build argument) and rebuild to open it, after copying the disk image to the server.
+ */
+export const DOWNLOADS_OPEN = process.env.NEXT_PUBLIC_DOWNLOADS_OPEN === "1";
+
 /** The DMGs are served by nginx from this folder, never through Next. */
 export const RELEASES_PATH = "/releases/";

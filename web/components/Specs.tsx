@@ -42,8 +42,8 @@ function DownloadCard({ release }: { release: Release | null }) {
         <>
           <h2 className="type-display mt-7 text-[clamp(2rem,4.6vw,3.25rem)]">Not published yet.</h2>
           <p className="type-body mx-auto mt-4 max-w-[46ch] text-[16px] text-ink-secondary">
-            The first release is being tested. It will appear here once Apple has notarized it, so that
-            your Mac can confirm it is the build we made.
+            The first release is being tested. It will appear here when it is ready, notarized by Apple so
+            that your Mac can confirm it is the build we made.
           </p>
         </>
       )}
