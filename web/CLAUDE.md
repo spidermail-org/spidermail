@@ -1,7 +1,7 @@
 # Spider Mail website
 
 The download page for Spider Mail. Next.js 16 (App Router, Turbopack), React 19, Tailwind v4, set up the
-way `~/Documents/Mine/macroom/web` is (same versions, standalone Docker image behind the shared nginx).
+way the author's other site (macroom) is: same versions, standalone Docker image behind a shared nginx.
 This Next version differs from older ones: read `node_modules/next/dist/docs/` before using an API.
 
 ```sh
