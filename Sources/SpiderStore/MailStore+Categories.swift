@@ -42,9 +42,12 @@ extension MailStore {
     public func toReplyConversations(inFolders folders: [(accountID: String, mailbox: String)], myAddresses: [String],
                                      since: Date = Date().addingTimeInterval(-14 * 86_400)) throws -> [Conversation] {
         let mine = Set(myAddresses.map { $0.lowercased() })
+        var ignored: [String: Set<String>] = [:]
         return try conversations(inFolders: folders, category: .primary).filter { c in
             guard let date = c.latest.date, date >= since, let thread = c.latest.threadID else { return false }
-            guard let last = try threadMessagesForReplyState(accountID: c.latest.accountID, threadID: thread).last,
+            let account = c.latest.accountID
+            if ignored[account] == nil { ignored[account] = try replyStateIgnoredFolders(accountID: account) }
+            guard let last = try threadMessagesForReplyState(accountID: account, threadID: thread, ignoring: ignored[account]).last,
                   !mine.contains(last.fromAddress.lowercased()) else { return false }
             if let lastID = last.id, try isReplyDismissed(accountID: last.accountID, threadID: thread, lastMessageRowID: lastID) {
                 return false

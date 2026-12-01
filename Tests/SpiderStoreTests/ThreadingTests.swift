@@ -88,3 +88,35 @@ import Testing
         #expect(MailStore.messageIDs(in: nil).isEmpty)
     }
 }
+
+/// An existing mailbox gets its reference index built by the v17 migration; threading must then
+/// behave as it does for mail synced afterwards.
+@Suite struct MessageRefUpgradeTests {
+    @Test func rebuiltIndexThreadsLateArrivals() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-refs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+        func m(_ uid: Int64, _ id: String, replyTo: String? = nil, refs: String? = nil) -> StoredMessage {
+            var m = StoredMessage(accountID: "a", mailbox: "INBOX", uid: uid, messageID: id, subject: "s", fromName: "", fromAddress: "x@example.com",
+                                  date: Date(timeIntervalSince1970: Double(uid)), snippet: "", inReplyTo: replyTo)
+            m.references = refs
+            return m
+        }
+        // Two replies to a parent that was never stored: siblings through References only.
+        try store.upsertThreaded([m(1, "<r1@x>", replyTo: "<gone@x>", refs: "<root@x> <gone@x>"), m(2, "<other@x>")])
+        // As before v17: the index is empty, then the migration's rebuild runs.
+        try store.dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM message_ref")
+            try MailStore.rebuildMessageRefs(db)
+            #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM message_ref") == 2)
+        }
+        try store.upsertThreaded([m(3, "<r2@x>", replyTo: "<gone@x>", refs: "<root@x> <gone@x>")])
+        let threads = try store.conversations(inFolders: [("a", "INBOX")])
+        #expect(threads.count == 2)
+        #expect(threads.first { $0.latest.uid == 3 }?.count == 2)   // joined its sibling through the rebuilt index
+        // Deleting a message removes its index rows with it.
+        _ = try store.deleteMessages(accountID: "a", mailbox: "INBOX", uids: [1, 3])
+        #expect(try store.dbQueue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM message_ref") } == 0)
+    }
+}

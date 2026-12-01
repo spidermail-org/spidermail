@@ -92,10 +92,13 @@ extension MailStore {
                                            after: TimeInterval, now: Date = Date()) throws -> [Conversation] {
         let mine = Set(myAddresses.map { $0.lowercased() })
         let newest = now.addingTimeInterval(-after), oldest = now.addingTimeInterval(-30 * 86_400)
+        var ignored: [String: Set<String>] = [:]
         return try conversations(inFolders: sentFolders).filter { c in
             // Cheap checks first: the row itself must be yours and in the time window.
-            guard let rowDate = c.latest.date, rowDate >= oldest, let thread = c.latest.threadID,
-                  let last = try threadMessagesForReplyState(accountID: c.latest.accountID, threadID: thread).last,
+            guard let rowDate = c.latest.date, rowDate >= oldest, let thread = c.latest.threadID else { return false }
+            let account = c.latest.accountID
+            if ignored[account] == nil { ignored[account] = try replyStateIgnoredFolders(accountID: account) }
+            guard let last = try threadMessagesForReplyState(accountID: account, threadID: thread, ignoring: ignored[account]).last,
                   mine.contains(last.fromAddress.lowercased()),
                   let date = last.date, date <= newest, date >= oldest else { return false }
             if let lastID = last.id, try isReplyDismissed(accountID: last.accountID, threadID: thread, lastMessageRowID: lastID) { return false }
