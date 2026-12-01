@@ -143,6 +143,7 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  [class*="demo-"], .demo-window > * { animation: none !important; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
@@ -243,3 +244,49 @@ body {
   text-transform: uppercase;
   font-weight: 500;
 }
+
+/*
+  The hero window's loop (components/AppMock.tsx). One 14 s timeline shared by every piece:
+   0-10%  the conversation as it was            10%  the reply arrives
+  20-27%  pointer goes to the reply field       28-46%  the answer is typed
+  48-55%  pointer goes to Send, click           56-76%  Undo bar runs down
+  76%     the answer joins the conversation     96-100% a short dip, then it starts again
+  Without animation (reduced motion) the plain styles show the state after the reply arrived.
+*/
+@keyframes demo-s1 { 0%, 10% { opacity: 1; } 10.01%, 98% { opacity: 0; } 98.01%, 100% { opacity: 1; } }
+@keyframes demo-s2 { 0%, 10% { opacity: 0; } 10.01%, 76% { opacity: 1; } 76.01%, 100% { opacity: 0; } }
+@keyframes demo-s3 { 0%, 76% { opacity: 0; } 76.01%, 98% { opacity: 1; } 98.01%, 100% { opacity: 0; } }
+@keyframes demo-arrive { 0%, 10% { opacity: 0; transform: translateY(8px); } 13%, 98% { opacity: 1; transform: none; } 98.01%, 100% { opacity: 0; } }
+@keyframes demo-answer { 0%, 76% { opacity: 0; transform: translateY(8px); } 79%, 98% { opacity: 1; transform: none; } 98.01%, 100% { opacity: 0; } }
+@keyframes demo-placeholder { 0%, 27.5% { opacity: 1; } 27.51%, 76% { opacity: 0; } 76.01%, 100% { opacity: 1; } }
+@keyframes demo-typed {
+  0%, 28% { clip-path: inset(0 100% 0 0); animation-timing-function: steps(22, end); }
+  46%, 56% { clip-path: inset(0 0 0 0); }
+  56.01%, 100% { clip-path: inset(0 100% 0 0); }
+}
+@keyframes demo-send { 0%, 53.5% { transform: none; } 55% { transform: scale(0.86); } 56.5%, 100% { transform: none; } }
+@keyframes demo-field { 0%, 56.5% { opacity: 1; } 57.5%, 75% { opacity: 0; } 76%, 100% { opacity: 1; } }
+@keyframes demo-undo { 0%, 56.5% { opacity: 0; } 57.5%, 75% { opacity: 1; } 76%, 100% { opacity: 0; } }
+@keyframes demo-drain { 0%, 57% { transform: scaleX(1); animation-timing-function: linear; } 75%, 100% { transform: scaleX(0); } }
+@keyframes demo-cursor {
+  0%, 19% { left: 60%; bottom: 50%; opacity: 0; }
+  21% { left: 60%; bottom: 50%; opacity: 1; }
+  26.5%, 47% { left: 40%; bottom: 6px; opacity: 1; }
+  53%, 58% { left: calc(100% - 46px); bottom: 6px; opacity: 1; }
+  61%, 100% { left: calc(100% - 46px); bottom: 6px; opacity: 0; }
+}
+@keyframes demo-dip { 0%, 96% { opacity: 1; } 98% { opacity: 0.3; } 100% { opacity: 1; } }
+
+.demo-s1 { animation: demo-s1 14s infinite; }
+.demo-s2 { animation: demo-s2 14s infinite; }
+.demo-s3 { animation: demo-s3 14s infinite; }
+.demo-arrive { animation: demo-arrive 14s infinite; }
+.demo-answer { animation: demo-answer 14s infinite; }
+.demo-placeholder { animation: demo-placeholder 14s infinite; }
+.demo-typed { animation: demo-typed 14s infinite; }
+.demo-send { animation: demo-send 14s infinite; }
+.demo-field { animation: demo-field 14s infinite; }
+.demo-undo { animation: demo-undo 14s infinite; }
+.demo-drain { animation: demo-drain 14s infinite; }
+.demo-cursor { animation: demo-cursor 14s infinite ease-in-out; }
+.demo-window > * { animation: demo-dip 14s infinite; }

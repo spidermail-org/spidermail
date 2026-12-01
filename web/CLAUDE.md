@@ -50,6 +50,10 @@ pill nav, two-tone headlines (`SectionHeader`), card grids with a small drawing 
 `app/globals.css`: `stage` (glow), `tile` (card), `inset` (drawing panel), `btn`, `kbd`. Two colour
 sets: the site's (canvas, surface, line) and the app's (card, selection, bubbles) used inside drawings;
 `.app-light` pins a drawing to the light app. `WebBackdrop` draws the icon's web behind the hero.
+The hero window plays a 14 s loop in CSS only (`demo-*` keyframes at the end of `globals.css`, timeline
+in the comment there): a reply arrives, an answer is typed and sent, the Undo bar runs down. It is a
+drawing that moves, not a recording, so the no-real-mail rule holds; it stops under reduced motion.
+To check a moment, pause `document.getAnimations()` and set `currentTime`.
 Every drawing shows only real things: the list keys are `MessageListView.handleKey`, snooze labels are
 `SnoozePreset`, the terminal rows use `MailCLI`'s column layout, the four permissions are the
 entitlements `dev/release.sh` allows. A single-column grid needs `grid-cols-1`, or a long row widens
