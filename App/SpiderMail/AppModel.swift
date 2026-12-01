@@ -13,6 +13,8 @@ enum FolderRef: Hashable {
     case flagged
     /// Conversations waiting on you (a person asked, you have not answered).
     case toReply
+    /// Conversations where you wrote last and nobody has answered for a few days.
+    case waiting
     case folder(account: String, name: String)
 
     var accountID: String? { if case .folder(let a, _) = self { a } else { nil } }
@@ -355,7 +357,7 @@ final class AppModel {
         }
         for account in accounts where runtimes[account.id] != nil {
             scheduleFlush(account.id, after: 0)                                        // flags: at once
-            scheduleFlush(account.id, after: AccountSyncer.defaultUndoWindow + 0.5)    // moves: after their undo window
+            scheduleFlush(account.id, after: AccountSyncer.defaultUndoWindow + 0.5)    // agent moves use the default window
         }
         reloadMessages()
         reloadDrafts()
@@ -459,6 +461,7 @@ final class AppModel {
         unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
         unread[.flagged] = (try? store?.flaggedCount()) ?? 0  // shown as a count, not "unread"
         unread[.toReply] = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email)).count) ?? 0
+        unread[.waiting] = waitingConversations().count
         updateDockBadge()
     }
 
@@ -512,8 +515,8 @@ final class AppModel {
                 else { continue }
                 try store.dismissReply(accountID: row.accountID, threadID: thread, lastMessageRowID: lastID)
             }
-            status = "Removed from To Reply"
-            if selectedFolder == .toReply { selection = [] }
+            status = selectedFolder == .waiting ? "Removed from Waiting" : "Removed from To Reply"
+            if selectedFolder == .toReply || selectedFolder == .waiting { selection = [] }
             reloadMessages()
             updateAllInboxesUnread()
         } catch {
@@ -556,6 +559,7 @@ final class AppModel {
         case .allInboxes: "All inboxes"
         case .flagged: "Flagged"
         case .toReply: "To Reply"
+        case .waiting: "Waiting for Reply"
         case .folder(let account, let name): accounts.count > 1 ? "\(name) – \(config(account)?.email ?? account)" : name
         case nil: "Spider Mail"
         }
@@ -626,6 +630,24 @@ final class AppModel {
         }
     }
 
+    // MARK: Follow-ups
+
+    static let followUpDaysKey = "followUpDays"
+    /// Days without an answer before a conversation shows under Waiting for Reply (2, 3, 5 or 7).
+    var followUpDays: Int {
+        let saved = UserDefaults.standard.integer(forKey: Self.followUpDaysKey)
+        return [2, 3, 5, 7].contains(saved) ? saved : 3
+    }
+
+    private var sentFolders: [(accountID: String, mailbox: String)] {
+        runtimes.values.flatMap { r in r.folders.filter { $0.role == "sent" }.map { (accountID: r.config.id, mailbox: $0.name) } }
+    }
+
+    private func waitingConversations() -> [Conversation] {
+        (try? store?.awaitingReplyConversations(sentFolders: sentFolders, myAddresses: accounts.map(\.email),
+                                                after: Double(followUpDays) * 86_400)) ?? []
+    }
+
     private var inboxFolders: [(accountID: String, mailbox: String)] {
         runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
     }
@@ -672,6 +694,11 @@ final class AppModel {
             messages = rows.map(\.latest)
             conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
             unread[.toReply] = rows.count
+        case .waiting:
+            let rows = waitingConversations()
+            messages = rows.map(\.latest)
+            conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
+            unread[.waiting] = rows.count
         case .folder(let account, let name):
             showConversations([(account, name)], tabs: runtimes[account]?.inboxName == name)
             if name == AccountSyncer.snoozedFolderName {
@@ -766,9 +793,9 @@ final class AppModel {
             for (key, messages) in groups {
                 guard let syncer = syncer(key.account) else { continue }
                 do {
-                    let ticket = try await syncer.snooze(mailbox: key.mailbox, messages: messages, until: date)
+                    let ticket = try await syncer.snooze(mailbox: key.mailbox, messages: messages, until: date, undoWindow: undoWindow)
                     undos.append(.init(ticket: ticket, messageIDs: messages.compactMap(\.messageID)))
-                    scheduleFlush(key.account, after: AccountSyncer.defaultUndoWindow + 0.5)
+                    scheduleFlush(key.account, after: undoWindow + 0.5)
                     reloadFolders(of: key.account)  // Snoozed may be new
                 } catch {
                     report(error)
@@ -795,6 +822,7 @@ final class AppModel {
                     self.reloadFolders(of: accountID)
                     self.reloadMessages()
                 }
+                self?.scheduleSendFlush(accountID, after: 0)  // Send Later: anything whose time has come
                 try? await Task.sleep(for: .seconds(60))
             }
         }
@@ -1286,6 +1314,78 @@ final class AppModel {
     }
     var confirmPermanentDelete = false
 
+    /// How long archive, trash, move and snooze wait before they reach the server, so Undo can
+    /// cancel them cleanly (Settings > General; 5 to 60 seconds, default 10).
+    static let undoWindowKey = "undoWindowSeconds"
+    var undoWindow: TimeInterval {
+        let saved = UserDefaults.standard.double(forKey: Self.undoWindowKey)
+        return saved >= 5 && saved <= 300 ? saved : 10
+    }
+
+    /// Folders the selected messages can move to: only when they all belong to one account.
+    var moveTargets: [StoredFolder] {
+        let accounts = Set(actionTargets.map(\.accountID))
+        guard accounts.count == 1, let account = accounts.first else { return [] }
+        let current = Set(actionTargets.map(\.mailbox))
+        return folders(of: account).filter { !(current.count == 1 && current.contains($0.name)) && $0.role != "drafts" && $0.role != "all" }
+    }
+
+    func move(to folder: String) { perform(.move(to: folder)) }
+
+    /// Marks everything unread in the folder(s) on screen as read.
+    func markAllRead() {
+        guard let store else { return }
+        let targets: [(accountID: String, mailbox: String)]
+        switch selectedFolder {
+        case .allInboxes: targets = inboxFolders
+        case .folder(let account, let name): targets = [(account, name)]
+        default: return
+        }
+        Task {
+            var count = 0
+            var tickets: [UndoTicket] = []
+            for target in targets {
+                guard let syncer = syncer(target.accountID) else { continue }
+                let unread = ((try? store.messages(accountID: target.accountID, mailbox: target.mailbox, limit: 5000)) ?? []).filter { !$0.seen }
+                guard !unread.isEmpty else { continue }
+                do {
+                    tickets.append(try await syncer.perform(.markRead(true), mailbox: target.mailbox, uids: unread.map(\.uid)))
+                    count += unread.count
+                    scheduleFlush(target.accountID, after: 0)
+                } catch { report(error) }
+            }
+            MailNotifier.shared.clear(rowIDs: [])
+            reloadMessages()
+            for target in targets { reloadFolders(of: target.accountID) }
+            if count > 0 { undoOffer = UndoOffer(label: "Marked \(count) message\(count == 1 ? "" : "s") as read", target: .changes(tickets)) }
+            else { status = "Nothing unread here" }
+        }
+    }
+
+    /// The folder on screen is Trash or Junk (so it can be emptied).
+    var canEmptyFolder: Bool {
+        guard case .folder(let account, let name)? = selectedFolder else { return false }
+        let role = runtimes[account]?.role(of: name)
+        return (role == "trash" || role == "junk") && !messages.isEmpty
+    }
+    var confirmEmptyFolder = false
+
+    /// Permanently deletes everything in the Trash or Junk folder on screen (after confirmation).
+    func emptyFolderConfirmed() {
+        guard let store, case .folder(let account, let name)? = selectedFolder, let syncer = syncer(account) else { return }
+        let uids = ((try? store.messages(accountID: account, mailbox: name, limit: 100_000)) ?? []).map(\.uid)
+        guard !uids.isEmpty else { return }
+        Task {
+            do {
+                _ = try await syncer.perform(.deletePermanently, mailbox: name, uids: uids)
+                selection = []
+                reloadMessages()
+                status = "Deleted \(uids.count) message\(uids.count == 1 ? "" : "s") permanently"
+                scheduleFlush(account, after: 0)
+            } catch { report(error) }
+        }
+    }
+
     func archive() { perform(.archive) }
     func trash() {
         if inTrashOrJunk { confirmPermanentDelete = !selectedMessages.isEmpty } else { perform(.trash) }
@@ -1301,8 +1401,10 @@ final class AppModel {
         let rows = selectedMessages
         let targets = actionTargets
         guard !targets.isEmpty else { return }
-        let hides = action == .archive || action == .trash || action == .deletePermanently
+        var hides = action == .archive || action == .trash || action == .deletePermanently
+        if case .move = action { hides = true }
         let next = hides ? neighbour(after: rows) : nil
+        let window = undoWindow
         // One queued change per account and folder, each through that account's outbox.
         let groups = Dictionary(grouping: targets) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
         Task {
@@ -1314,7 +1416,7 @@ final class AppModel {
                     continue
                 }
                 do {
-                    tickets.append(try await syncer.perform(action, mailbox: key.mailbox, uids: messages.map(\.uid)))
+                    tickets.append(try await syncer.perform(action, mailbox: key.mailbox, uids: messages.map(\.uid), undoWindow: window))
                 } catch {
                     failures.append(String(describing: error))
                 }
@@ -1331,7 +1433,7 @@ final class AppModel {
             // Moves wait out the undo window before they are sent; everything else goes now.
             for account in Set(tickets.map(\.accountID)) {
                 let moves = tickets.contains { $0.accountID == account && $0.kind.isMove }
-                scheduleFlush(account, after: moves ? AccountSyncer.defaultUndoWindow + 0.5 : 0)
+                scheduleFlush(account, after: moves ? window + 0.5 : 0)
             }
         }
     }
@@ -1435,6 +1537,7 @@ final class AppModel {
         return switch action {
         case .archive: "Archived\(n)"
         case .trash: "Moved\(n) to Trash"
+        case .move(let folder): "Moved\(n) to \(folder)"
         case .deletePermanently: count == 1 ? "Deleted permanently" : "Deleted \(count) messages permanently"
         case .markRead(true): "Marked\(n) as read"
         case .markRead(false): "Marked\(n) as unread"
@@ -1452,6 +1555,80 @@ final class AppModel {
         let note: String?
     }
     private(set) var drafts: [DraftSummary] = []
+
+    /// A message queued with Send Later.
+    struct ScheduledSummary: Identifiable, Equatable {
+        let id: Int64
+        let accountID: String
+        let subject: String
+        let to: String
+        let at: Date
+    }
+    private(set) var scheduled: [ScheduledSummary] = []
+
+    /// Queues the draft to be sent at `date` (the first time the app is running at or after it).
+    func sendLater(draftID: Int64, _ message: OutgoingMessage, at date: Date) async -> Bool {
+        guard let account = draftAccount(draftID), let syncer = syncer(account) else { return false }
+        do {
+            _ = try await syncer.queueSend(message, fromDraft: draftID, at: date)
+            reloadDrafts()
+            status = "Will send \(date.formatted(date: .abbreviated, time: .shortened)) while Spider Mail is open"
+            return true
+        } catch {
+            report(error)
+            return false
+        }
+    }
+
+    /// Takes a scheduled message back; it becomes a draft again.
+    func cancelScheduled(_ item: ScheduledSummary) {
+        guard let syncer = syncer(item.accountID) else { return }
+        Task {
+            do {
+                if let draft = try await syncer.undoSend(SendTicket(outgoingID: item.id)) {
+                    reloadDrafts()
+                    draftToOpen = draft
+                } else {
+                    status = "That message is already being sent"
+                    reloadDrafts()
+                }
+            } catch { report(error) }
+        }
+    }
+
+    /// People to suggest for what is being typed in To, Cc or Bcc.
+    func addressSuggestions(for typed: String, excluding taken: [String]) -> [AddressSuggestion] {
+        (try? store?.addressSuggestions(matching: typed, excluding: taken)) ?? []
+    }
+
+    /// A new draft from a mailto: link (Spider Mail as the default mail app).
+    func composeFromMailto(_ url: URL) async -> Int64? {
+        guard let account = composeAccount, let syncer = syncer(account.id),
+              let message = MailtoLink.message(from: url, me: account.address, signature: signature(for: account.id)) else { return nil }
+        do {
+            let id = try await syncer.saveDraft(message)
+            reloadDrafts()
+            debugLog("mailto: draft \(id) to \(message.to.count) recipient(s), subject \(message.subject.count) chars")
+            return id
+        } catch {
+            report(error)
+            return nil
+        }
+    }
+
+    /// The one-time code in the message being read, if it is a sign-in message with one.
+    var signInCode: String? {
+        guard let m = selectedMessage, let body, SignInMail.isSensitive(subject: m.subject, snippet: m.snippet) else { return nil }
+        let text = body.text ?? body.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        return SignInMail.code(subject: m.subject, text: text)
+    }
+
+    func copySignInCode() {
+        guard let code = signInCode else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code.filter { !$0.isWhitespace }, forType: .string)
+        status = "Code copied"
+    }
     /// Set to ask the UI to open a compose window for this draft (after Undo Send, failures).
     var draftToOpen: Int64?
 
@@ -1610,6 +1787,15 @@ final class AppModel {
                 return DraftSummary(id: id, accountEmail: account.email, subject: subject.isEmpty ? "(no subject)" : subject, note: record.note)
             }
         }
+        // Send Later: queued messages more than a minute out (the 10-second Undo Send ones are not listed).
+        scheduled = accounts.flatMap { account in
+            ((try? store.outgoing(accountID: account.id)) ?? []).compactMap { record -> ScheduledSummary? in
+                guard let id = record.id, record.state == .queued, record.notBefore.timeIntervalSinceNow > 60,
+                      let message = try? OutgoingMessage.decoded(record.payload) else { return nil }
+                return ScheduledSummary(id: id, accountID: account.id, subject: message.subject.isEmpty ? "(no subject)" : message.subject,
+                                        to: MailAddress.formatList(message.to), at: record.notBefore)
+            }
+        }.sorted { $0.at < $1.at }
     }
 
     func dismissError() { lastError = nil }

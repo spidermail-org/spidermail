@@ -3,6 +3,7 @@ import SpiderStore
 
 public struct SendTicket: Sendable, Equatable {
     public var outgoingID: Int64
+    public init(outgoingID: Int64) { self.outgoingID = outgoingID }
 }
 
 public struct SendResult: Sendable, Equatable {
@@ -109,6 +110,12 @@ extension AccountSyncer {
         return SendTicket(outgoingID: record.id!)
     }
 
+    /// Send Later: queues the message to go out at `date`. It is sent the first time the app is
+    /// running at or after that time. Until then it can be taken back like any queued message.
+    public func queueSend(_ message: OutgoingMessage, fromDraft draftID: Int64?, at date: Date) throws -> SendTicket {
+        try queueSend(message, fromDraft: draftID, delay: max(date.timeIntervalSinceNow, Self.defaultUndoSendDelay))
+    }
+
     /// Takes a queued message back and makes it a draft again. Returns the draft ID, or nil if
     /// sending has already started.
     public func undoSend(_ ticket: SendTicket) throws -> Int64? {
@@ -143,6 +150,7 @@ extension AccountSyncer {
                 try await smtp.send(message)
                 try store.completeOutgoing(id: id)
                 result.sent += 1
+                try? store.recordContacts(message.allRecipients.map { (name: $0.name, address: $0.address) })
                 if let failure = await saveCopyToSent(message) { result.sentCopyFailures.append(failure) }
             } catch let failure as SendFailure {
                 switch failure {

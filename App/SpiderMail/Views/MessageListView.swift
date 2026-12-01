@@ -95,6 +95,7 @@ struct MessageListView: View {
         case .allInboxes: return "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s") · \(unread) unread"
         case .flagged: return "\(model.messages.count) flagged"
         case .toReply: return "\(model.messages.count) waiting on you"
+        case .waiting: return "\(model.messages.count) without an answer"
         default: return unread > 0 ? "\(unread) unread" : ""
         }
     }
@@ -268,8 +269,13 @@ struct MessageListView: View {
         }
         Button(message.flagged ? "Unflag" : "Flag") { act { model.toggleFlag() } }
         Button(message.seen ? "Mark as Unread" : "Mark as Read") { act { model.toggleRead() } }
-        if model.selectedFolder == .toReply || message.category == .primary {
+        if model.selectedFolder == .waiting {
+            Button("Stop Waiting") { act { model.noReplyNeeded() } }
+        } else if model.selectedFolder == .toReply || message.category == .primary {
             Button("No Reply Needed") { act { model.noReplyNeeded() } }
+        }
+        Menu("Move to") {
+            MoveTargets(act: act)
         }
         if !model.isMine(message) {
             Divider()
@@ -377,6 +383,22 @@ struct UndoBar: View {
             // Longer than the 5 s move window: after it, undo can no longer cancel a move.
             try? await Task.sleep(for: .seconds(8))
             model.dismissUndo(offer.id)
+        }
+    }
+}
+
+/// The folders the current selection can move to (one account's folders).
+struct MoveTargets: View {
+    @Environment(AppModel.self) private var model
+    var act: (() -> Void) -> Void = { $0() }
+
+    var body: some View {
+        let targets = model.moveTargets
+        if targets.isEmpty {
+            Text("Select messages from one account")
+        }
+        ForEach(targets, id: \.name) { folder in
+            Button(folder.name) { act { model.move(to: folder.name) } }
         }
     }
 }

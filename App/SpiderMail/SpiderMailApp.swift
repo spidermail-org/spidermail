@@ -33,6 +33,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    /// mailto: links, when Spider Mail is the default mail app.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.scheme?.lowercased() == "mailto" {
+            Task {
+                // At launch the accounts may still be connecting.
+                for _ in 0..<50 where model.accounts.isEmpty || !model.accounts.contains(where: { model.isConnected($0.id) }) {
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                if let id = await model.composeFromMailto(url) { model.draftToOpen = id }
+            }
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         AttachmentFiles.removeAll()
     }
@@ -230,8 +243,12 @@ struct MessageCommands: Commands {
             Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.control, .command]).disabled(none)
             Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { model.trash() }
                 .keyboardShortcut(.delete, modifiers: .command).disabled(none)
+            Menu("Move to") { MoveTargets().environment(model) }.disabled(none)
             Button("Flag / Unflag") { model.toggleFlag() }.keyboardShortcut("l", modifiers: [.shift, .command]).disabled(none)
             Button("Mark as Read / Unread") { model.toggleRead() }.keyboardShortcut("u", modifiers: [.shift, .command]).disabled(none)
+            Divider()
+            Button("Mark All as Read") { model.markAllRead() }.keyboardShortcut("k", modifiers: [.option, .command])
+            Button("Empty \(model.selectedFolder?.name ?? "Trash")…") { model.confirmEmptyFolder = true }.disabled(!model.canEmptyFolder)
             Divider()
             Button("Load Images") { model.loadRemoteContent() }.disabled((model.body?.remoteBlocked ?? 0) == 0)
         }

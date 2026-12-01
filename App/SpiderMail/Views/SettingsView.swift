@@ -9,6 +9,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            GeneralSettingsSection()
             Section("Signatures") {
                 if model.accounts.isEmpty {
                     Text("Add an account first.").foregroundStyle(.secondary)
@@ -220,6 +221,36 @@ private struct AgentSettingsSection: View {
                 Spacer()
                 Button("Agent Activity…") { openWindow(id: "agents") }
             }
+        }
+    }
+}
+
+/// Settings > General: undo time, follow-up days, default mail app.
+private struct GeneralSettingsSection: View {
+    @AppStorage(AppModel.undoWindowKey) private var undoSeconds = 10.0
+    @AppStorage(AppModel.followUpDaysKey) private var followUpDays = 3
+    @State private var defaultStatus: String?
+
+    var body: some View {
+        Section("General") {
+            Picker("Undo archive, delete and move for", selection: $undoSeconds) {
+                ForEach([5.0, 10, 30, 60], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
+            }
+            Text("The change reaches your mail server only after this time, so your other devices see it that much later.")
+                .font(.caption).foregroundStyle(.secondary)
+            Picker("Show under Waiting when unanswered for", selection: $followUpDays) {
+                ForEach([2, 3, 5, 7], id: \.self) { Text("\($0) days").tag($0) }
+            }
+            HStack {
+                Text("Open email links (mailto:) in Spider Mail")
+                Spacer()
+                Button("Make Default Mail App") {
+                    NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "mailto") { error in
+                        DispatchQueue.main.async { defaultStatus = error.map { "Could not set it: \($0.localizedDescription)" } ?? "Done" }
+                    }
+                }
+            }
+            if let defaultStatus { Text(defaultStatus).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }

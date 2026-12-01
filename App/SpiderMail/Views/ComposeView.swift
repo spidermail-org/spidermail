@@ -1,3 +1,4 @@
+import SpiderStore
 import SpiderSync
 import SwiftUI
 import UniformTypeIdentifiers
@@ -25,6 +26,8 @@ struct ComposeView: View {
     @State private var confirmDiscard = false
     @State private var sending = false
     @State private var closed = false
+    enum Field: Hashable { case to, cc, bcc }
+    @FocusState private var focusedField: Field?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,13 +42,33 @@ struct ComposeView: View {
                 if let from = model.sendingAccountEmail(draftID: draftID) {
                     LabeledContent("From:", value: from)
                 }
-                TextField("To:", text: $to)
-                TextField("Cc:", text: $cc)
-                if showBcc { TextField("Bcc:", text: $bcc) }
+                recipientField("To:", text: $to, field: .to)
+                recipientField("Cc:", text: $cc, field: .cc)
+                if showBcc { recipientField("Bcc:", text: $bcc, field: .bcc) }
                 TextField("Subject:", text: $subject)
             }
             .formStyle(.columns)
             .padding()
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(suggestions.enumerated()), id: \.element.address) { index, s in
+                            Button { accept(s) } label: {
+                                HStack(spacing: 4) {
+                                    if let name = s.name { Text(name).fontWeight(.medium) }
+                                    Text(s.address).foregroundStyle(.secondary)
+                                    if index == 0 { Text("⇥").foregroundStyle(.tertiary) }
+                                }
+                                .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(index == 0 ? Theme.selection : Theme.field, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal).padding(.bottom, 8)
+                }
+                .accessibilityLabel("Suggested recipients")
+            }
             Divider()
             FormatBar(controller: format)
             Divider()
@@ -82,6 +105,14 @@ struct ComposeView: View {
                     .help("Show Bcc")
                 Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard", systemImage: "trash") }
                     .help("Discard draft")
+                Menu {
+                    ForEach([SnoozePreset.laterToday, .tomorrow, .nextWeek], id: \.self) { preset in
+                        let date = preset.date()
+                        Button("\(preset.title) · \(date.formatted(date: .abbreviated, time: .shortened))") { Task { await send(at: date) } }
+                    }
+                } label: { Label("Send Later", systemImage: "clock") }
+                    .help("Send at a later time (while Spider Mail is open)")
+                    .disabled(sending || !model.canSend(draftID: draftID) || MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty)
                 Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane.fill") }
                     .keyboardShortcut(.return, modifiers: .command)
                     .help(model.canSend(draftID: draftID) ? "Send (⌘↩)" : "Add an outgoing (SMTP) server to send")
@@ -153,10 +184,54 @@ struct ComposeView: View {
         message = m
     }
 
-    private func send() async {
+    // MARK: Recipient suggestions (from mail on this Mac)
+
+    private func recipientField(_ label: String, text: Binding<String>, field: Field) -> some View {
+        TextField(label, text: text)
+            .focused($focusedField, equals: field)
+            .onKeyPress(.tab) {
+                guard focusedField == field, let first = suggestions.first else { return .ignored }
+                accept(first)
+                return .handled
+            }
+    }
+
+    private func binding(_ field: Field) -> Binding<String> {
+        switch field { case .to: $to; case .cc: $cc; case .bcc: $bcc }
+    }
+
+    /// What is being typed after the last comma of the focused field.
+    private var typedToken: String {
+        guard let field = focusedField else { return "" }
+        return (binding(field).wrappedValue.components(separatedBy: ",").last ?? "").trimmingCharacters(in: .whitespaces)
+    }
+
+    private var suggestions: [AddressSuggestion] {
+        let token = typedToken
+        guard token.count >= 2, !token.contains(">") else { return [] }
+        let taken = MailAddress.parseList(to + "," + cc + "," + bcc).map(\.address) + model.accounts.map(\.email)
+        return model.addressSuggestions(for: token, excluding: taken)
+    }
+
+    private func accept(_ s: AddressSuggestion) {
+        guard let field = focusedField else { return }
+        var parts = binding(field).wrappedValue.components(separatedBy: ",")
+        if !parts.isEmpty { parts.removeLast() }
+        let entry = s.name.map { "\($0) <\(s.address)>" } ?? s.address
+        binding(field).wrappedValue = (parts.map { $0.trimmingCharacters(in: .whitespaces) } + [entry]).joined(separator: ", ") + ", "
+    }
+
+    private func send(at date: Date? = nil) async {
         guard let m = current() else { return }
         sending = true
         defer { sending = false }
+        if let date {
+            if await model.sendLater(draftID: draftID, m, at: date) {
+                closed = true
+                dismissWindow()
+            }
+            return
+        }
         if await model.send(draftID: draftID, m) {
             closed = true
             dismissWindow()

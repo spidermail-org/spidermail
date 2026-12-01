@@ -7,6 +7,8 @@ public enum MailAction: Sendable, Equatable {
     case flag(Bool)
     case archive
     case trash
+    /// To a folder of the same account, by name.
+    case move(to: String)
     /// Only from Trash or Junk. Not undoable: the UI must confirm first.
     case deletePermanently
 }
@@ -34,11 +36,13 @@ extension AccountSyncer {
         case alreadyInFolder(String)
         case nothingSelected
         case onlyFromTrash
+        case noSuchFolder(String)
 
         public var description: String {
             switch self {
             case .noArchiveFolder: "This account has no Archive folder."
             case .noTrashFolder: "This account has no Trash folder."
+            case .noSuchFolder(let name): "This account has no folder named \(name)."
             case .alreadyInFolder(let f): "Already in \(f)."
             case .nothingSelected: "No messages selected."
             case .onlyFromTrash: "Messages can only be deleted permanently from Trash or Junk."
@@ -58,7 +62,7 @@ extension AccountSyncer {
             change = PendingChange(accountID: accountID, mailbox: mailbox, kind: read ? .markSeen : .markUnseen, uids: uids)
         case .flag(let on):
             change = PendingChange(accountID: accountID, mailbox: mailbox, kind: on ? .flag : .unflag, uids: uids)
-        case .archive, .trash:
+        case .archive, .trash, .move:
             let target = try destination(for: action, from: mailbox)
             change = PendingChange(accountID: accountID, mailbox: mailbox, kind: .move, uids: uids, target: target,
                                    notBefore: Date().addingTimeInterval(undoWindow))
@@ -86,6 +90,10 @@ extension AccountSyncer {
             guard let target else { throw ActionError.noTrashFolder }
             guard target != mailbox else { throw ActionError.alreadyInFolder(target) }
             return target
+        case .move(let name):
+            guard folders.contains(where: { $0.name == name }) else { throw ActionError.noSuchFolder(name) }
+            guard name != mailbox else { throw ActionError.alreadyInFolder(name) }
+            return name
         case .markRead, .flag, .deletePermanently:
             preconditionFailure("not a move")
         }

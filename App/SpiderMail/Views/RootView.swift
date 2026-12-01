@@ -56,6 +56,11 @@ struct RootView: View {
             Text("Its mail, drafts and unsent changes are deleted from this Mac, with its saved password or sign-in. Nothing on the mail server is changed.")
         }
         .quickLookPreview($model.previewURL)
+        .confirmationDialog("Delete everything in \(model.selectedFolder?.name ?? "this folder") permanently?", isPresented: $model.confirmEmptyFolder) {
+            Button("Delete \(model.messages.count) Conversation\(model.messages.count == 1 ? "" : "s")", role: .destructive) { model.emptyFolderConfirmed() }
+        } message: {
+            Text("They are removed from the server and cannot be recovered.")
+        }
         .sheet(isPresented: $model.showAddAccount) {
             AddAccountView().environment(model)
         }
@@ -92,11 +97,19 @@ struct SidebarView: View {
                         model.selectedFolder = .toReply
                     }
                     .help("Conversations where someone asked you something and you have not answered (last 14 days)")
+                    if (model.unread[.waiting] ?? 0) > 0 || model.selectedFolder == .waiting {
+                        SidebarRow(icon: .symbol("hourglass", Theme.accent), title: "Waiting",
+                                   count: model.unread[.waiting] ?? 0, selected: model.selectedFolder == .waiting) {
+                            model.selectedFolder = .waiting
+                        }
+                        .help("You wrote last and nobody has answered for \(model.followUpDays) days or more (change the days in Settings)")
+                    }
                     Divider().padding(.vertical, 8).padding(.horizontal, 12)
                     ForEach(model.accounts) { account in accountBlock(account) }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {
                         model.showAddAccount = true
                     }
+                    if !model.scheduled.isEmpty { scheduledBlock }
                     if !model.drafts.isEmpty { draftsBlock }
                 }
                 .padding(.horizontal, 10)
@@ -150,6 +163,19 @@ struct SidebarView: View {
                     model.selectedFolder = ref
                 }
                 .padding(.leading, 28)
+            }
+        }
+    }
+
+    var scheduledBlock: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Scheduled").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 12)
+            ForEach(model.scheduled) { item in
+                SidebarRow(icon: .symbol("clock.arrow.circlepath", .secondary), title: item.subject,
+                           subtitle: item.at.formatted(date: .abbreviated, time: .shortened), selected: false, compact: true) {
+                    model.cancelScheduled(item)
+                }
+                .help("To \(item.to). Click to cancel and edit it as a draft. Sent only while Spider Mail is open.")
             }
         }
     }

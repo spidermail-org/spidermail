@@ -251,6 +251,34 @@ public struct MailHTMLPipeline: Sendable {
                 try link.attr("href", cleaned.url.absoluteString)
                 state.cleanedLinks += 1
             }
+            // Hovering a link shows where it really goes (a native tooltip; the reader runs no script).
+            try link.attr("title", String(cleaned.url.absoluteString.prefix(300)))
+            // Phishing tell: the link's text names one site, the link goes to another.
+            if link.tagName() == "a", let host = cleaned.url.host?.lowercased(),
+               let shown = Self.domain(inLinkText: try link.text()), !Self.sameSite(shown, host) {
+                let warning = try link.appendElement("span")
+                try warning.attr("data-spider-link-warning", host)
+                try warning.attr("style", "color:#b3261e;font-size:smaller;text-decoration:none")
+                try warning.text(" [goes to \(host)]")
+            }
         }
+    }
+
+    nonisolated(unsafe) static let domainPattern = try! Regex(#"(?i)\b((?:[a-z0-9-]+\.)+[a-z]{2,24})\b"#)
+
+    /// The domain a link's visible text shows, when the text is (or starts with) a web address.
+    static func domain(inLinkText text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !t.isEmpty, t.count < 120, !t.contains(" ") || t.hasPrefix("http") else { return nil }
+        let stripped = t.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: "")
+        guard let match = stripped.prefixMatch(of: domainPattern), let d = match.output[1].substring else { return nil }
+        return String(d)
+    }
+
+    /// Same host, or one is a subdomain of the other (www.x.example and x.example).
+    static func sameSite(_ a: String, _ b: String) -> Bool {
+        func bare(_ s: String) -> String { s.hasPrefix("www.") ? String(s.dropFirst(4)) : s }
+        let a = bare(a), b = bare(b)
+        return a == b || a.hasSuffix("." + b) || b.hasSuffix("." + a)
     }
 }

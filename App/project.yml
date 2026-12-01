@@ -46,6 +46,11 @@ targets:
       path: SpiderMail/Info.plist
       properties:
         SpiderMicrosoftClientID: $(SPIDER_MICROSOFT_CLIENT_ID)
+        # Lets macOS offer Spider Mail as the default mail app (mailto: links).
+        CFBundleURLTypes:
+          - CFBundleURLName: Email address
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes: [mailto]
     dependencies:
       - package: SpiderKit
         product: SpiderSync

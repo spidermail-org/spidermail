@@ -1,0 +1,63 @@
+import Foundation
+
+/// Recognises mail that lets someone into an account: one-time codes, sign-in ("magic") links
+/// and password resets. Used to offer "Copy code" in the reader and, more importantly, to keep
+/// such mail away from AI agents: an agent that can read a login code can be talked into taking
+/// over the account it belongs to.
+public enum SignInMail {
+    static let subjectPhrases = [
+        "verification code", "security code", "login code", "log-in code", "sign-in code", "sign in code", "signin code",
+        "one-time", "one time pass", "otp", "passcode", "access code", "confirmation code", "authentication code", "2fa", "two-factor",
+        "two factor", "is your code", "your code", "magic link", "sign-in link", "sign in link", "login link", "log in to", "sign in to",
+        "reset your password", "password reset", "reset password", "forgot your password", "change your password", "set your password",
+        "verify your email", "verify your device", "verify your identity", "confirm your email", "verify your account", "confirm your account", "recovery code", "backup code",
+        "new sign-in", "new login", "security alert",
+        // de, fr, es
+        "bestätigungscode", "sicherheitscode", "passwort zurücksetzen", "code de vérification", "réinitialis", "código de verificación",
+        "restablecer", "contraseña",
+    ]
+
+    /// True for mail that should never be shown to an agent. Errs on the side of hiding.
+    public static func isSensitive(subject: String, snippet: String = "") -> Bool {
+        let s = subject.lowercased()
+        if subjectPhrases.contains(where: { s.contains($0) }) { return true }
+        // "482913 is your Northwind code", "Your code: 482913".
+        if code(in: subject) != nil, s.contains("code") || s.contains("código") || s.contains("pin") { return true }
+        let p = snippet.lowercased()
+        return code(in: snippet) != nil && ["verification code", "security code", "one-time", "login code", "sign-in code", "passcode", "otp"].contains { p.contains($0) }
+    }
+
+    // NSRegularExpression: Swift Regex has no lookbehind. Immutable after creation, so safe to share.
+    nonisolated(unsafe) static let codePattern = try! NSRegularExpression(
+        pattern: #"(?<![\d\p{L}#/.,:-])(\d{3}[ -]\d{3}|\d{4,8}|[A-Z0-9]{3}-[A-Z0-9]{3})(?![\d\p{L}/%]|[.,]\d)"#)
+    static let codeWords = ["code", "passcode", "otp", "pin", "one-time", "verification", "código", "bestätigungscode", "vérification"]
+
+    /// The one-time code in a sign-in message, if there is exactly one plausible candidate near a
+    /// word like "code". Years, amounts and phone numbers are not codes.
+    public static func code(subject: String, text: String) -> String? {
+        code(in: subject) ?? code(in: String(text.prefix(1500)))
+    }
+
+    static func code(in text: String) -> String? {
+        let lower = text.lowercased()
+        guard codeWords.contains(where: { lower.contains($0) }) else { return nil }
+        var found: [String] = []
+        let ns = text as NSString
+        for match in codePattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let range = Range(match.range(at: 1), in: text) else { continue }
+            let sub = text[range]
+            let value = String(sub)
+            let digits = value.filter(\.isNumber)
+            // A bare 4-digit number that looks like a year is not a code.
+            if value.count == 4, let n = Int(value), (1990...2100).contains(n) { continue }
+            if digits.isEmpty && !value.contains("-") { continue }
+            // The code must be close to a code word (same line or within 80 characters).
+            let start = text.distance(from: text.startIndex, to: sub.startIndex)
+            let from = text.index(text.startIndex, offsetBy: max(0, start - 80))
+            let to = text.index(sub.endIndex, offsetBy: min(80, text.distance(from: sub.endIndex, to: text.endIndex)))
+            let around = text[from..<to].lowercased()
+            if codeWords.contains(where: { around.contains($0) }), !found.contains(value) { found.append(value) }
+        }
+        return found.count == 1 ? found[0] : nil
+    }
+}

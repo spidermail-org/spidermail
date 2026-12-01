@@ -47,6 +47,7 @@ final class TerminalUI {
         items.append(SidebarItem(kind: .folder(.allInboxes), title: "All inboxes", count: model.unread[.allInboxes] ?? 0, indent: 1))
         items.append(SidebarItem(kind: .folder(.flagged), title: "Flagged", count: 0, indent: 1))
         items.append(SidebarItem(kind: .folder(.toReply), title: "To Reply", count: model.unread[.toReply] ?? 0, indent: 1))
+        if (model.unread[.waiting] ?? 0) > 0 { items.append(SidebarItem(kind: .folder(.waiting), title: "Waiting", count: model.unread[.waiting] ?? 0, indent: 1)) }
         items.append(SidebarItem(kind: .header, title: "", count: 0, indent: 0))
         items.append(SidebarItem(kind: .header, title: "ACCOUNTS", count: 0, indent: 0))
         for account in model.accounts {

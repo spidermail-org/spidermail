@@ -205,11 +205,15 @@ struct ReaderView: View {
 
     @ViewBuilder
     func privacyChips(_ body: StoredBody) -> some View {
-        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.unsubscribeMethod != nil {
+        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.unsubscribeMethod != nil || model.signInCode != nil {
             HStack(spacing: 6) {
                 if body.trackersRemoved > 0 {
                     Chip(text: "\(body.trackersRemoved) tracker\(body.trackersRemoved == 1 ? "" : "s") removed",
                          systemImage: "eye.slash", tint: Theme.accent)
+                }
+                if let code = model.signInCode {
+                    Button { model.copySignInCode() } label: { Chip(text: "Copy code \(code)", systemImage: "doc.on.doc", tint: Theme.accent) }
+                        .buttonStyle(.plain).help("Copy the sign-in code to the clipboard")
                 }
                 imagesChip(body)
                 if model.unsubscribeMethod != nil {

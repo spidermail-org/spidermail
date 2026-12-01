@@ -55,6 +55,26 @@ final class Flags: @unchecked Sendable {
 
         """.utf8)
 
+    @Test func signInMailAndTrashAreInvisible() async throws {
+        func m(_ uid: Int64, _ subject: String, mailbox: String = "INBOX") -> StoredMessage {
+            StoredMessage(accountID: "me@spider.test", mailbox: mailbox, uid: uid, messageID: "<s\(uid)@x>", subject: subject, fromName: "",
+                          fromAddress: "no-reply@northwind.example", date: Date(), snippet: "")
+        }
+        try store.upsertThreaded([m(50, "482913 is your Northwind sign-in code"), m(51, "Reset your password"), m(1, "Deleted plans", mailbox: "Trash")])
+        let list = await call("list_mail", ["limit": 100])
+        #expect(!list.text.contains("482913") && !list.text.contains("Reset your password") && list.text.contains("Invoice November"))
+        #expect(!(await call("search_mail", ["query": "code"])).text.contains("482913"))
+        #expect(!(await call("search_mail", ["query": "deleted"])).text.contains("Deleted plans"))
+        let trash = await call("list_mail", ["folder": "trash"])
+        #expect(!trash.text.contains("Deleted plans"))
+        let codeID = try id(50)
+        let read = await call("read_message", ["id": .number(Double(codeID))])
+        #expect(read.isError && read.text.contains("not available to agents"))
+        #expect((await call("archive", ["ids": [.number(Double(codeID))]])).isError)
+        #expect((await call("create_draft", ["reply_to_id": .number(Double(codeID)), "body": "x"])).isError)
+        #expect(try store.agentActions().contains { $0.summary.contains("refused") })
+    }
+
     @Test func offMeansOff() async {
         flags.read = false
         for tool in tools.tools {

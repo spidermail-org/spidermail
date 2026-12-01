@@ -158,3 +158,29 @@ import Testing
         #expect(elapsed < .seconds(2))
     }
 }
+
+@Suite struct LinkWarningTests {
+    func process(_ body: String) throws -> String {
+        try MailHTMLPipeline().process(html: "<html><body>\(body)</body></html>", allowRemoteContent: false).html
+    }
+
+    @Test func hoverShowsTheRealDestination() throws {
+        let html = try process(#"<p><a href="https://shop.example/sale?utm_source=nl&id=7">Winter sale</a></p>"#)
+        #expect(html.contains(#"title="https://shop.example/sale?id=7""#))   // the cleaned URL, as it will be opened
+        #expect(!html.contains("goes to"))                                    // ordinary text link: no warning
+    }
+
+    @Test func textThatNamesAnotherSiteIsFlagged() throws {
+        let html = try process(#"<p><a href="https://paypal.com.account-check.example/login">www.paypal.com</a></p>"#)
+        #expect(html.contains("[goes to paypal.com.account-check.example]"))
+        #expect(try process(#"<a href="http://evil.example/x">https://mybank.example/secure</a>"#).contains("[goes to evil.example]"))
+    }
+
+    @Test func sameSiteIsNotFlagged() throws {
+        for (href, text) in [("https://northwind.example/invoice", "northwind.example"), ("https://www.northwind.example/", "northwind.example"),
+                             ("https://northwind.example/", "www.northwind.example/invoice/4411"), ("https://app.northwind.example/x", "northwind.example"),
+                             ("https://northwind.example/x", "Click here to view your invoice"), ("mailto:elin@northwind.example", "elin@northwind.example")] {
+            #expect(!(try process("<a href=\"\(href)\">\(text)</a>")).contains("goes to"), "\(href) / \(text)")
+        }
+    }
+}
