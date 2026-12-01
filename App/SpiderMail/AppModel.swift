@@ -319,6 +319,7 @@ final class AppModel {
         self.ledger = ledger
         BrowserHandoff.ledger = ledger
         watchExternalChanges()
+        reloadTemplates()
     }
 
     // MARK: Changes made by the MCP server (another process)
@@ -460,7 +461,7 @@ final class AppModel {
     private func updateAllInboxesUnread() {
         unread[.allInboxes] = runtimes.values.compactMap { r in r.inboxName.flatMap { unread[.folder(account: r.config.id, name: $0)] } }.reduce(0, +)
         unread[.flagged] = (try? store?.flaggedCount()) ?? 0  // shown as a count, not "unread"
-        unread[.toReply] = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email)).count) ?? 0
+        unread[.toReply] = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: myAddresses).count) ?? 0
         unread[.waiting] = waitingConversations().count
         updateDockBadge()
     }
@@ -533,7 +534,7 @@ final class AppModel {
               let syncer = syncer(account.id), let receiving = self.syncer(message.accountID) else { return false }
         do {
             let original = try await receiving.body(mailbox: message.mailbox, uid: message.uid)
-            var reply = try ComposeFactory.make(.reply, original: original.raw, me: account.address,
+            var reply = try ComposeFactory.make(.reply, original: original.raw, identities: account.identities,
                                                 signature: signature(for: account.id))
             reply.text = text + reply.text  // what you typed, your signature, then the quote
             let ticket = try await syncer.queueSend(reply, fromDraft: nil)
@@ -644,7 +645,7 @@ final class AppModel {
     }
 
     private func waitingConversations() -> [Conversation] {
-        (try? store?.awaitingReplyConversations(sentFolders: sentFolders, myAddresses: accounts.map(\.email),
+        (try? store?.awaitingReplyConversations(sentFolders: sentFolders, myAddresses: myAddresses,
                                                 after: Double(followUpDays) * 86_400)) ?? []
     }
 
@@ -690,7 +691,7 @@ final class AppModel {
         case .flagged:
             messages = (try? store.flaggedMessages()) ?? []
         case .toReply:
-            let rows = (try? store.toReplyConversations(inFolders: inboxFolders, myAddresses: accounts.map(\.email))) ?? []
+            let rows = (try? store.toReplyConversations(inFolders: inboxFolders, myAddresses: myAddresses)) ?? []
             messages = rows.map(\.latest)
             conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
             unread[.toReply] = rows.count
@@ -747,7 +748,7 @@ final class AppModel {
     private func notifyNewMail(_ report: AccountSyncer.FolderReport, runtime: AccountRuntime) {
         guard !headless, let store, !report.isInitial, !report.addedUIDs.isEmpty else { return }
         let added = report.addedUIDs.compactMap { try? store.message(accountID: runtime.config.id, mailbox: report.folder, uid: $0) }
-        let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: accounts.map(\.email))
+        let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: myAddresses)
         debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification")
         guard !worth.isEmpty else { return }
         let label = accounts.count > 1 ? accountLabel(runtime.config.id) : nil
@@ -881,6 +882,7 @@ final class AppModel {
         conversationBodies = [:]
         attachments = [:]
         imageState = .blocked
+        invite = nil
         aiCard = nil
         aiTask?.cancel()
         bodyTask?.cancel()
@@ -899,6 +901,7 @@ final class AppModel {
                 guard let self, self.selectedMessageID == message.id else { return }
                 self.body = first
                 self.inlineImages = InlineImages.extract(fromRaw: first.raw)
+                self.invite = CalendarInvite.find(inRaw: first.raw)
                 self.applyImagePreference(for: message, body: first)
                 if let id = message.id { await self.keep(first, for: id) }
                 for other in members.reversed() where other.id != message.id {
@@ -951,7 +954,7 @@ final class AppModel {
             guard let kind else { return (ComposeFactory.new(from: account.address, signature: signature), account.id) }
             guard let selected = selectedMessage else { return nil }
             let original = try await syncer.body(mailbox: selected.mailbox, uid: selected.uid)
-            return (try ComposeFactory.make(kind, original: original.raw, me: account.address, signature: signature), account.id)
+            return (try ComposeFactory.make(kind, original: original.raw, identities: account.identities, signature: signature), account.id)
         } catch {
             report(error)
             return nil
@@ -1150,7 +1153,76 @@ final class AppModel {
 
     /// Whether a message was sent by one of your accounts (it goes on the right).
     func isMine(_ message: StoredMessage) -> Bool {
-        accounts.contains { $0.email.caseInsensitiveCompare(message.fromAddress) == .orderedSame }
+        myAddresses.contains { $0.caseInsensitiveCompare(message.fromAddress) == .orderedSame }
+    }
+
+    /// Every address that is you: each account's own and its aliases.
+    var myAddresses: [String] { accounts.flatMap { $0.identities.map(\.address) } }
+
+    // MARK: Aliases
+
+    /// Saves an account's extra sending addresses ("Name <a@x>, b@y").
+    func setAliases(_ text: String, for accountID: String) {
+        guard let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        let parsed = MailAddress.parseList(text).filter { $0.address.contains("@") }
+        var all = accounts
+        all[index].aliases = parsed.isEmpty ? nil : parsed
+        do {
+            try AccountRegistry.save(all)
+            accounts = all
+        } catch { report(error) }
+    }
+
+    /// The addresses a draft can be sent from (more than one only when the account has aliases).
+    func identities(forDraft draftID: Int64) -> [MailAddress] {
+        draftAccount(draftID).flatMap(config)?.identities ?? []
+    }
+
+    // MARK: Templates
+
+    private(set) var templates: [MailTemplate] = []
+    func reloadTemplates() { templates = (try? store?.templates()) ?? [] }
+
+    func saveTemplate(name: String, subject: String, body: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        do { try store?.saveTemplate(MailTemplate(name: trimmed, subject: subject, body: body)); reloadTemplates(); status = "Saved template \"\(trimmed)\"" }
+        catch { report(error) }
+    }
+
+    func deleteTemplate(_ template: MailTemplate) {
+        guard let id = template.id else { return }
+        do { try store?.deleteTemplate(id: id); reloadTemplates() } catch { report(error) }
+    }
+
+    // MARK: Calendar invitations
+
+    /// The invitation in the message being read, if it carries one.
+    private(set) var invite: CalendarInvite?
+    /// What you answered in this session, by invitation UID (shown instead of the buttons).
+    private(set) var inviteAnswers: [String: CalendarInvite.Answer] = [:]
+
+    /// Tells the organizer your answer by email, through the normal queue (so Undo Send works).
+    func answerInvite(_ answer: CalendarInvite.Answer) {
+        guard let invite, let m = selectedMessage, let account = config(m.accountID), let syncer = syncer(account.id) else { return }
+        // Answer as the address that was invited, when it is one of yours.
+        let me = account.identities.first { id in invite.attendees.contains { $0.address.caseInsensitiveCompare(id.address) == .orderedSame } } ?? account.address
+        guard let reply = invite.replyMessage(answer, me: me) else { lastError = "This invitation names no organizer to answer."; return }
+        Task {
+            do {
+                let ticket = try await syncer.queueSend(reply, fromDraft: nil)
+                inviteAnswers[invite.uid] = answer
+                undoOffer = UndoOffer(label: "\(answer.past): \(invite.summary)", target: .send(ticket, accountID: account.id))
+                scheduleSendFlush(account.id, after: AccountSyncer.defaultUndoSendDelay + 0.5)
+            } catch { report(error) }
+        }
+    }
+
+    /// Opens the invitation in the Calendar app (which asks before adding it).
+    func openInviteInCalendar() {
+        guard let invite else { return }
+        do { AttachmentFiles.open(try AttachmentFiles.write(MailAttachment(id: 0, filename: "invitation.ics", mimeType: "text/calendar", data: invite.data))) }
+        catch { report(error) }
     }
 
     /// The messages an action on a list row applies to: in grouped lists, every message of that
@@ -1655,7 +1727,7 @@ final class AppModel {
             if let kind {
                 guard let selected = selectedMessage else { return nil }
                 let original = try await syncer.body(mailbox: selected.mailbox, uid: selected.uid)
-                message = try ComposeFactory.make(kind, original: original.raw, me: account.address, signature: signature)
+                message = try ComposeFactory.make(kind, original: original.raw, identities: account.identities, signature: signature)
             }
             let id = try await syncer.saveDraft(message)
             reloadDrafts()

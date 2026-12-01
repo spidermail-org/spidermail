@@ -93,4 +93,30 @@ struct SendGreenMailTests {
         #expect(plainParsed.textBody?.contains("Just text.") == true)
         await session.disconnect()
     }
+
+    /// An invitation answer travels as real mail and arrives as a calendar REPLY the organizer's
+    /// side can read: method, UID and the attendee's answer intact.
+    @Test func inviteReplyArrivesAsCalendarReply() async throws {
+        let store = try base.tempStore()
+        let session = try await SwiftMailIMAPSession.connect(endpoint: base.endpoint, username: base.user, password: base.user)
+        let smtp = SwiftMailSMTPTransport(endpoint: .init(host: "127.0.0.1", port: 3025, security: .plainText), username: base.user, password: base.user)
+        let syncer = AccountSyncer(accountID: base.user, store: store, session: session, initialWindow: 100, smtp: smtp)
+        try await syncer.syncFolderList()
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:round-trip-\(UUID().uuidString)", "SEQUENCE:1",
+                   "DTSTART;TZID=Europe/Berlin:20261215T140000", "ORGANIZER;CN=Organizer:mailto:\(base.user)",
+                   "ATTENDEE:mailto:\(base.user)", "SUMMARY:Round trip", "END:VEVENT", "END:VCALENDAR", ""].joined(separator: "\r\n")
+        let invite = try #require(CalendarInvite.parse(Data(ics.utf8)))
+        let reply = try #require(invite.replyMessage(.tentative, me: MailAddress(name: "Guest", address: base.user)))
+        _ = try await syncer.queueSend(reply, fromDraft: nil, delay: 0)
+        #expect(try await syncer.flushSends().sent == 1)
+        _ = try await syncer.syncFolder("INBOX")
+        let received = try #require(try store.messages(accountID: base.user, mailbox: "INBOX", limit: 50).first { $0.subject == "Tentatively accepted: Round trip" })
+        let raw = try await syncer.body(mailbox: "INBOX", uid: received.uid).raw
+        let back = try #require(CalendarInvite.find(inRaw: raw))
+        #expect(back.method == "REPLY" && back.uid == invite.uid && back.sequence == 1)
+        #expect(String(decoding: back.data, as: UTF8.self).contains("PARTSTAT=TENTATIVE"))
+        let text = String(decoding: raw, as: UTF8.self).lowercased()
+        #expect(text.contains("text/calendar") && text.contains("method=reply"))
+        await session.disconnect()
+    }
 }

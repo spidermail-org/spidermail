@@ -53,6 +53,7 @@ The MVP is done when **you can use it as your only mail app for 2 weeks** on 2+ 
    b. Your own key, explicit opt-in per provider, off by default. Every call recorded in the network ledger with host, which messages and how many characters were sent. Nobody else can show that without building the ledger.
    c. Local models (Ollama / LM Studio on localhost) as the private alternative to (b).
    No AI server of ours, ever.
+   Second batch 2026-12-01: scriptable `spider` commands, per-account agent visibility, templates, aliases, calendar invitations (accept/maybe/decline).
    Daily-use batch 2026-12-01: Send Later, Waiting for Reply, recipient suggestions, move to folder, Mark All Read, Empty Trash, adjustable undo, default mail app, sign-in code copy and hiding from agents, link destination tooltips and warnings.
    MCP server built 2026-12-01 (`Spider Mail --mcp`): read, search, archive, trash, flag, mark read, drafts; no send, no permanent delete; off by default; every call in Agent Activity.
    Terminal client built 2026-12-01: `spider` (sidebar, list, reader, tabs, search, archive/trash/flag/read, undo, compose and Undo Send), same engine as the app, one engine at a time.

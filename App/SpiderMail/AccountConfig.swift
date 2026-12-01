@@ -17,7 +17,13 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     enum AuthKind: String, Codable, Sendable { case password, microsoft }
     var usesMicrosoft: Bool { auth == .microsoft }
 
+    /// Other addresses this account can send from (aliases, a second address on your domain).
+    /// Your provider must already accept them as senders for this account.
+    var aliases: [MailAddress]?
+
     var passwordKeychainAccount: String { "\(username)@\(imap.host)" }
+    /// The account's own address first, then its aliases.
+    var identities: [MailAddress] { [address] + (aliases ?? []).filter { $0.address.caseInsensitiveCompare(email) != .orderedSame } }
     var address: MailAddress { MailAddress(name: displayName == email ? nil : displayName, address: email) }
     /// Gmail files sent mail into Sent by itself; appending our own copy would duplicate it.
     var serverSavesSentCopy: Bool { imap.host.lowercased().hasSuffix("gmail.com") }

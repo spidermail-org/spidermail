@@ -191,6 +191,12 @@ final class RichTextController: ObservableObject {
         return (range, (tv.string as NSString).substring(with: range))
     }
 
+    /// Inserts plain text at the cursor (undoable).
+    func insertPlain(_ text: String) {
+        guard let tv = textView else { return }
+        tv.insertText(NSAttributedString(string: text, attributes: RichTextConversion.baseAttributes()), replacementRange: tv.selectedRange())
+    }
+
     /// Replaces a range with plain text (undoable).
     func replace(_ range: NSRange, with text: String) {
         guard let tv = textView, NSMaxRange(range) <= (tv.string as NSString).length else { return }

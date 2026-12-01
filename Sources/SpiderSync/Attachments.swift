@@ -11,6 +11,10 @@ public struct MailAttachment: Sendable, Equatable, Identifiable {
     public var data: Data
 
     public var size: Int { data.count }
+
+    public init(id: Int, filename: String, mimeType: String, data: Data) {
+        self.id = id; self.filename = filename; self.mimeType = mimeType; self.data = data
+    }
 }
 
 public enum Attachments {

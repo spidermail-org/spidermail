@@ -15,6 +15,9 @@ struct ReaderView: View {
                     VStack(spacing: 0) {
                         header(message)
                         Divider()
+                        if let invite = model.invite {
+                            InviteCard(invite: invite).padding(.horizontal, 16).padding(.top, 12)
+                        }
                         if model.aiBusy != nil || model.aiCard != nil {
                             AICardView().padding(.horizontal, 16).padding(.top, 12)
                         }
@@ -456,4 +459,50 @@ struct SnoozeMenu: View {
 
 extension UnsubscribeMethod {
     var isWebPage: Bool { if case .webPage = self { true } else { false } }
+}
+
+/// A meeting invitation in the message: what, when, where, and your answer.
+struct InviteCard: View {
+    @Environment(AppModel.self) private var model
+    let invite: CalendarInvite
+
+    var when: String {
+        guard let start = invite.start else { return "Time not given" }
+        if invite.allDay { return start.formatted(date: .complete, time: .omitted) + " · all day" }
+        var text = start.formatted(date: .complete, time: .shortened)
+        if let end = invite.end { text += " to " + end.formatted(date: Calendar.current.isDate(start, inSameDayAs: end) ? .omitted : .abbreviated, time: .shortened) }
+        return text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: invite.isCancelled ? "calendar.badge.minus" : "calendar").foregroundStyle(Theme.accent)
+                Text(invite.isCancelled ? "Cancelled: \(invite.summary)" : invite.summary).font(.callout.weight(.semibold)).lineLimit(2)
+            }
+            Text(when).font(.system(size: 13))
+            if let location = invite.location { Label(location, systemImage: "mappin.and.ellipse").font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            if let organizer = invite.organizer {
+                Text("From \(organizer.name ?? organizer.address)\(invite.attendees.count > 1 ? " · \(invite.attendees.count) invited" : "")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                if invite.isRequest, invite.organizer != nil {
+                    if let answered = model.inviteAnswers[invite.uid] {
+                        Label(answered.past, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(CalendarInvite.Answer.allCases, id: \.self) { answer in
+                            Button(answer.label) { model.answerInvite(answer) }
+                                .disabled(!(model.selectedMessage.map { model.canSend(from: $0.accountID) } ?? false))
+                        }
+                    }
+                }
+                Spacer()
+                Button("Open in Calendar") { model.openInviteInCalendar() }.buttonStyle(.link)
+            }
+            .controlSize(.small)
+        }
+        .padding(12)
+        .background(Theme.field, in: .rect(cornerRadius: 12))
+    }
 }

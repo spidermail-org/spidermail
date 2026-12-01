@@ -26,6 +26,23 @@ public enum ComposeFactory {
         return message
     }
 
+    /// Replies and forwards for an account with several addresses (`identities`: the account's
+    /// own address first, then its aliases). The reply goes from the address the original was
+    /// sent to, and none of your own addresses end up among the recipients.
+    public static func make(_ kind: Kind, original raw: Data, identities: [MailAddress], signature: String? = nil) throws -> OutgoingMessage {
+        guard let primary = identities.first else { throw CocoaError(.coderInvalidValue) }
+        let header = try EMLParser.parse(raw).header
+        // The address it was sent To wins over one that was only copied.
+        let to = addresses(header.toAddresses), copied = addresses(header.ccAddresses)
+        let me = identities.first { identity in to.contains { same($0, identity) } }
+            ?? identities.first { identity in copied.contains { same($0, identity) } } ?? primary
+        var message = try make(kind, original: raw, me: me, signature: signature)
+        let others = identities.filter { !same($0, me) }
+        let keptTo = unique(message.to, excluding: others), keptCc = unique(message.cc, excluding: others + keptTo)
+        if !(keptTo.isEmpty && keptCc.isEmpty) { message.to = keptTo; message.cc = keptCc }   // a note to yourself keeps its recipient
+        return message
+    }
+
     static func make(_ kind: Kind, original raw: Data, me: MailAddress) throws -> OutgoingMessage {
         let original = try EMLParser.parse(raw)
         let h = original.header

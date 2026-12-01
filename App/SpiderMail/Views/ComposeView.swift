@@ -12,6 +12,7 @@ struct ComposeView: View {
     let draftID: Int64
 
     @State private var message: OutgoingMessage?
+    @State private var lastSaved: OutgoingMessage?
     @State private var note: String?
     @State private var to = ""
     @State private var cc = ""
@@ -28,6 +29,10 @@ struct ComposeView: View {
     @State private var closed = false
     enum Field: Hashable { case to, cc, bcc }
     @FocusState private var focusedField: Field?
+    /// Bumped when From changes, so autosave notices.
+    @State private var fromChanged = 0
+    @State private var namingTemplate = false
+    @State private var templateName = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +44,12 @@ struct ComposeView: View {
                     .background(.yellow.opacity(0.15))
             }
             Form {
-                if let from = model.sendingAccountEmail(draftID: draftID) {
+                let identities = model.identities(forDraft: draftID)
+                if identities.count > 1, message != nil {
+                    Picker("From:", selection: Binding(get: { message?.from ?? identities[0] }, set: { message?.from = $0; fromChanged += 1 })) {
+                        ForEach(identities, id: \.self) { Text($0.display).tag($0) }
+                    }
+                } else if let from = model.sendingAccountEmail(draftID: draftID) {
                     LabeledContent("From:", value: from)
                 }
                 recipientField("To:", text: $to, field: .to)
@@ -101,6 +111,19 @@ struct ComposeView: View {
             ToolbarItemGroup {
                 Button { importing = true } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach files")
+                Menu {
+                    ForEach(model.templates) { template in
+                        Button(template.name) { insert(template) }
+                    }
+                    if !model.templates.isEmpty { Divider() }
+                    Button("Save This Message as a Template…") { templateName = subject; namingTemplate = true }
+                    if !model.templates.isEmpty {
+                        Menu("Delete Template") {
+                            ForEach(model.templates) { template in Button(template.name, role: .destructive) { model.deleteTemplate(template) } }
+                        }
+                    }
+                } label: { Label("Templates", systemImage: "doc.on.doc") }
+                    .help("Insert a saved text. {first_name}, {name} and {date} are filled in.")
                 Toggle(isOn: $showBcc) { Label("Bcc", systemImage: "eye.slash") }
                     .help("Show Bcc")
                 Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard", systemImage: "trash") }
@@ -122,6 +145,13 @@ struct ComposeView: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             for url in urls { attach(url) }
+        }
+        .alert("Save as Template", isPresented: $namingTemplate) {
+            TextField("Name", text: $templateName)
+            Button("Save") { model.saveTemplate(name: templateName, subject: subject, body: RichTextConversion.richText(content).plainText) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The subject and text are saved. Write {first_name}, {name} or {date} where they should be filled in.")
         }
         .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard) {
             Button("Discard", role: .destructive) {
@@ -149,12 +179,13 @@ struct ComposeView: View {
 
     /// Everything editable, so a change restarts the autosave timer.
     private var snapshot: [String] {
-        [to, cc, bcc, subject, RichTextConversion.richText(content).html, attachments.map(\.filename).joined()]
+        [to, cc, bcc, subject, RichTextConversion.richText(content).html, attachments.map(\.filename).joined(), "\(fromChanged)"]
     }
 
     private func load() async {
         guard message == nil, let loaded = await model.loadDraft(draftID) else { return }
         message = loaded.message
+        lastSaved = loaded.message
         note = loaded.note
         to = MailAddress.formatList(loaded.message.to)
         cc = MailAddress.formatList(loaded.message.cc)
@@ -179,9 +210,18 @@ struct ComposeView: View {
     }
 
     private func save() async {
-        guard !closed, let m = current(), m != message else { return }
+        guard !closed, let m = current(), m != lastSaved else { return }
         await model.saveDraft(draftID, m)
         message = m
+        lastSaved = m
+    }
+
+    /// Puts a template's text at the cursor (and its subject, if the subject is still empty).
+    private func insert(_ template: MailTemplate) {
+        let first = MailAddress.parseList(to).first
+        let filled = template.filled(recipientName: first?.name, recipientAddress: first?.address)
+        if subject.trimmingCharacters(in: .whitespaces).isEmpty { subject = filled.subject }
+        format.insertPlain(filled.body)
     }
 
     // MARK: Recipient suggestions (from mail on this Mac)

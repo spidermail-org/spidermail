@@ -56,3 +56,28 @@ import Testing
         #expect(try store.awaitingReplyConversations(sentFolders: sent, myAddresses: ["me@spider.test"], after: 3 * 86_400, now: now).isEmpty)
     }
 }
+
+@Suite struct TemplateTests {
+    @Test func placeholders() {
+        let t = MailTemplate(name: "Thanks", subject: "Thanks, {first_name}", body: "Hi {first_name},\n\nThanks {name}. Sent {date}.")
+        let day = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(t.filled(recipientName: "Elin Lindqvist", recipientAddress: "elin@northwind.example", today: day).body.hasPrefix("Hi Elin,\n\nThanks Elin Lindqvist. Sent "))
+        #expect(t.filled(recipientName: "Lindqvist, Elin", recipientAddress: nil).subject == "Thanks, Elin")
+        #expect(t.filled(recipientName: nil, recipientAddress: "maya.chen@lease.example").body.hasPrefix("Hi maya.chen,"))
+        let none = t.filled(recipientName: nil, recipientAddress: nil)
+        #expect(none.body.hasPrefix("Hi,\n\nThanks.") && none.subject == "Thanks,")   // no stray braces or double spaces
+    }
+
+    @Test func savedSortedAndReplacedByName() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-tpl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+        try store.saveTemplate(MailTemplate(name: "thanks", body: "one"))
+        try store.saveTemplate(MailTemplate(name: "Intro", body: "hello"))
+        try store.saveTemplate(MailTemplate(name: "Thanks", body: "two"))   // same name, different case: replaces
+        let all = try store.templates()
+        #expect(all.map(\.name) == ["Intro", "Thanks"] && all[1].body == "two")
+        try store.deleteTemplate(id: try #require(all[0].id))
+        #expect(try store.templates().count == 1)
+    }
+}

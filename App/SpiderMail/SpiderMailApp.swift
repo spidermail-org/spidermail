@@ -156,6 +156,7 @@ enum Launcher {
     @MainActor static func main() {
         if CommandLine.arguments.contains("--tui") { TerminalApp.run() }
         if CommandLine.arguments.contains("--mcp") { MCPApp.run() }
+        if let i = CommandLine.arguments.firstIndex(of: "--cli") { MCPApp.runCLI(Array(CommandLine.arguments[(i + 1)...])) }
         SpiderMailApp.main()
     }
 }

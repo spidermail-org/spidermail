@@ -1,5 +1,6 @@
 import AppKit
 import SpiderAI
+import SpiderSync
 import SwiftUI
 
 struct SettingsView: View {
@@ -10,6 +11,11 @@ struct SettingsView: View {
     var body: some View {
         Form {
             GeneralSettingsSection()
+            Section("Send From (aliases)") {
+                ForEach(model.accounts) { account in AliasEditor(account: account) }
+                Text("Extra addresses an account can send from, separated by commas, for example: Sales <sales@example.com>. Your mail provider must already allow the account to send as them. Replies go from the address the message was sent to.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Signatures") {
                 if model.accounts.isEmpty {
                     Text("Add an account first.").foregroundStyle(.secondary)
@@ -184,7 +190,7 @@ private struct TerminalSettingsSection: View {
                     copied = true
                 }
             }
-            Text("Then type spider. Only one of the app and the terminal can sync at a time, so quit this window first. Press ? in the terminal for keys.")
+            Text("Then type spider for the full-screen client (quit this window first: only one of them can sync at a time; press ? for keys). Commands such as spider list, spider search invoice --json and spider help work while the app is open and can be used in scripts.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -196,6 +202,8 @@ private struct AgentSettingsSection: View {
     @AppStorage(AgentSettings.readKey) private var allowRead = false
     @AppStorage(AgentSettings.changesKey) private var allowChanges = false
     @State private var copied = false
+    @State private var hidden = AgentSettings.hiddenAccounts
+    @Environment(AppModel.self) private var model
 
     var command: String { "claude mcp add spider-mail -- \"\(Bundle.main.executablePath ?? "")\" --mcp" }
 
@@ -204,6 +212,14 @@ private struct AgentSettingsSection: View {
             Toggle("Let AI agents on this Mac read my mail", isOn: $allowRead)
             Toggle("Also let them archive, trash, flag, mark read and write drafts", isOn: $allowChanges)
                 .disabled(!allowRead)
+            if model.accounts.count > 1 {
+                ForEach(model.accounts) { account in
+                    Toggle("Agents can see \(account.email)", isOn: Binding(
+                        get: { !hidden.contains(account.id) },
+                        set: { AgentSettings.setHidden(!$0, account: account.id); hidden = AgentSettings.hiddenAccounts }))
+                        .disabled(!allowRead)
+                }
+            }
             Text("Agents such as Claude Code connect through Spider Mail's built-in MCP server. They can never send mail or delete permanently: drafts wait for you, and changes go through the same queue as your own, so you can move things back. What an agent reads is passed to that agent's AI provider under its terms.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -252,5 +268,20 @@ private struct GeneralSettingsSection: View {
             }
             if let defaultStatus { Text(defaultStatus).font(.caption).foregroundStyle(.secondary) }
         }
+    }
+}
+
+/// One account's extra sending addresses.
+private struct AliasEditor: View {
+    @Environment(AppModel.self) private var model
+    let account: AccountConfig
+    @State private var text = ""
+
+    var body: some View {
+        TextField(account.email, text: $text, prompt: Text("No aliases"))
+            .onAppear { text = MailAddress.formatList(account.aliases ?? []) }
+            .onSubmit { model.setAliases(text, for: account.id) }
+            .onDisappear { model.setAliases(text, for: account.id) }
+            .accessibilityLabel("Aliases for \(account.email)")
     }
 }

@@ -14,6 +14,12 @@ if [ ! -x "$app" ]; then
   echo "spider: cannot find Spider Mail next to this script ($app)" >&2
   exit 1
 fi
+# With a command (spider list, spider search ..., spider help) it is a plain command-line tool:
+# no terminal changes, output can be piped.
+if [ $# -gt 0 ]; then
+  exec "$app" --cli "$@"
+fi
+
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   echo "spider: run this in a terminal" >&2
   exit 2

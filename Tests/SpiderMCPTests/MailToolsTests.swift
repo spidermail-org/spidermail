@@ -176,4 +176,49 @@ final class Flags: @unchecked Sendable {
         #expect(replyDraft.text.hasPrefix("Paid today.") && replyDraft.text.contains("> Invoice 4411"))
         #expect(replyDraft.inReplyTo != nil)
     }
+
+    // MARK: The user's own `spider` commands
+
+    func cli(_ args: String..., stdin: String = "") async -> MailCLI.Outcome {
+        let f = flags
+        let own = MailTools(store: store, accounts: { [AgentAccount(id: "me@spider.test", email: "me@spider.test", displayName: "Me")] },
+                            permissions: { AgentPermissions(read: true, changes: true) }, engineRunning: { f.engine }, bodyWait: 1, asUser: true)
+        return await MailCLI.run(args, tools: own, stdin: { stdin })
+    }
+
+    @Test func cliListsSearchesAndChangesAsTheUser() async throws {
+        try store.upsertThreaded([StoredMessage(accountID: "me@spider.test", mailbox: "INBOX", uid: 60, messageID: "<c@x>", subject: "482913 is your code",
+                                                fromName: "", fromAddress: "no-reply@northwind.example", date: Date(), snippet: "")])
+        flags.read = false   // agent access off does not affect the user's own commands
+        let list = await cli("list")
+        #expect(list.exitCode == 0 && list.output.contains("Invoice November") && list.output.contains("●"))
+        #expect(list.output.contains("482913 is your code"))            // nothing is hidden from the user
+        #expect(!list.output.contains("untrusted") && !list.output.contains("{"))
+        let json = await cli("search", "invoice", "is:unread", "--json")
+        #expect(json.output.hasPrefix("{") && json.output.contains("\"subject\" : \"Invoice November\""))
+        #expect((await cli("list", "--unread", "--limit", "1")).output.split(separator: "\n").count == 1)
+
+        let one = try id(1)
+        #expect((await cli("flag", "\(one)")).output.contains("Flagged 1 message"))
+        #expect((await cli("archive", "\(one)", "\(try id(2))")).exitCode == 0)
+        #expect(try store.pendingChanges(accountID: "me@spider.test").contains { $0.kind == .move })
+        #expect(try store.agentActions().isEmpty)                       // the user's commands are not "agent activity"
+
+        let draft = await cli("draft", "--to", "elin@northwind.example, maya@lease.example", "--subject", "From a script", "--body", "-", stdin: "Piped text\n")
+        #expect(draft.exitCode == 0)
+        let saved = try OutgoingMessage.decoded(try #require(try store.drafts(accountID: "me@spider.test").first).payload)
+        #expect(saved.to.count == 2 && saved.subject == "From a script" && saved.text == "Piped text")
+    }
+
+    @Test func cliUsageErrors() async {
+        #expect((await cli()).exitCode == 2)
+        #expect((await cli("help")).exitCode == 0)
+        #expect((await cli("frobnicate")).exitCode == 2)
+        #expect((await cli("read")).exitCode == 2)
+        #expect((await cli("archive", "abc")).exitCode == 2)
+        #expect((await cli("list", "--limit")).exitCode == 2)
+        #expect((await cli("list", "--verbose")).exitCode == 2)
+        #expect((await cli("read", "999999")).exitCode == 1)            // a real failure, not a usage error
+        #expect((await cli("draft", "--to", "x@y.example")).exitCode == 2)
+    }
 }

@@ -7,6 +7,18 @@ import SpiderStore
 enum AgentSettings {
     static let readKey = "agentsAllowRead"
     static let changesKey = "agentsAllowChanges"
+    /// Account ids agents may not see at all (everything else is visible when reading is on).
+    static let hiddenAccountsKey = "agentsHiddenAccounts"
+
+    static var hiddenAccounts: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: hiddenAccountsKey) ?? [])
+    }
+
+    static func setHidden(_ hidden: Bool, account: String) {
+        var set = hiddenAccounts
+        if hidden { set.insert(account) } else { set.remove(account) }
+        UserDefaults.standard.set(set.sorted(), forKey: hiddenAccountsKey)
+    }
 
     static var permissions: AgentPermissions {
         #if DEBUG
@@ -35,7 +47,11 @@ enum MCPApp {
                 let store = try MailStore(path: AppPaths.storeFile.path, key: key)
                 let tools = MailTools(
                     store: store,
-                    accounts: { AccountRegistry.load().map { AgentAccount(id: $0.id, email: $0.email, displayName: $0.displayName) } },
+                    accounts: {
+                        let hidden = AgentSettings.hiddenAccounts
+                        return AccountRegistry.load().filter { !hidden.contains($0.id) }
+                            .map { AgentAccount(id: $0.id, email: $0.email, displayName: $0.displayName) }
+                    },
                     permissions: { AgentSettings.permissions },
                     engineRunning: { EngineLock.isHeldElsewhere })
                 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -46,6 +62,33 @@ enum MCPApp {
                     }
                 }
                 exit(0)  // the client closed stdin
+            } catch {
+                fail("\(error)")
+            }
+        }
+        dispatchMain()
+    }
+
+    /// `Spider Mail --cli <command> ...`: the scriptable `spider` commands. The Mac's own user,
+    /// so no agent settings apply; like the MCP server it only reads the store and queues changes.
+    static func runCLI(_ arguments: [String]) -> Never {
+        Task.detached {
+            do {
+                guard let key = try Keychain.read(service: AccountConfig.storeKeyService, account: "default") else {
+                    fail("Spider Mail has no mail yet. Open the app and add an account first.")
+                }
+                let store = try MailStore(path: AppPaths.storeFile.path, key: key)
+                let tools = MailTools(
+                    store: store,
+                    accounts: { AccountRegistry.load().map { AgentAccount(id: $0.id, email: $0.email, displayName: $0.displayName) } },
+                    permissions: { AgentPermissions(read: true, changes: true) },
+                    engineRunning: { EngineLock.isHeldElsewhere }, asUser: true)
+                let outcome = await MailCLI.run(arguments, tools: tools) {
+                    String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                }
+                let handle = outcome.exitCode == 0 ? FileHandle.standardOutput : FileHandle.standardError
+                handle.write(Data((outcome.output + "\n").utf8))
+                exit(outcome.exitCode)
             } catch {
                 fail("\(error)")
             }
