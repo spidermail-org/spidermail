@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes the Spider Mail icon as SVG. One source for the app icon, the site icon and the mark.
 
-    python3 design/icon/make-icon.py        # writes icon.svg, icon-small.svg, icon-tiny.svg, mark.svg next to this file
+    python3 design/icon/make-icon.py        # writes the SVGs next to this file and web/app/icon.svg
+    design/icon/build.sh                    # the same, then renders the app icon set (PNG) from them
 
 Geometry is on a 1024 grid: the tile is 824 wide with 100 of margin, as macOS icons are drawn.
 The web's hub is the tip of the flap; its threads run from there to the top edge, and the
@@ -71,4 +72,7 @@ tiny = symbol(body=70, thread=0, inner=[], rows=[])
 # The mark alone, in the accent colour, for the site header and anywhere without a tile.
 mark = full.replace('stroke="#FFFFFF"', f'stroke="{TOP}"')
 (here / "mark.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="220 300 584 424">\n{mark}\n</svg>\n')
-print("wrote icon.svg, icon-small.svg, icon-tiny.svg, mark.svg")
+# The site's icon: the small drawing, cropped to the tile (browsers show it at 16 to 32 px).
+site = here.parent.parent / "web" / "app" / "icon.svg"
+site.write_text(tile(small).replace('viewBox="0 0 1024 1024" width="1024" height="1024"', 'viewBox="100 100 824 824"'))
+print("wrote icon.svg, icon-small.svg, icon-tiny.svg, mark.svg and web/app/icon.svg")

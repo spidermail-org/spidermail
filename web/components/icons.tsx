@@ -12,12 +12,15 @@ const base = {
 };
 
 /** The mark: an envelope whose flap is a web strand meeting at one point. */
+/** The app icon's small drawing (design/icon/make-icon.py, icon-small.svg): tile in the current colour. */
 export function MarkIcon({ className }: IconProps) {
+  const pen = { fill: "none", stroke: "#fff", strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
-    <svg viewBox="0 0 32 32" className={className} aria-hidden>
-      <rect x="2" y="2" width="28" height="28" rx="8" fill="currentColor" />
-      <path d="M8 11.5h16v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 8 21.5z" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round" />
-      <path d="M8 11.5l8 6.5 8-6.5M12 11.5l4 6.5 4-6.5" fill="none" stroke="#fff" strokeWidth="1.4" strokeLinejoin="round" />
+    <svg viewBox="100 100 824 824" className={className} aria-hidden>
+      <rect x="100" y="100" width="824" height="824" rx="186" fill="currentColor" />
+      <rect x="257" y="337" width="510" height="350" rx="72" {...pen} strokeWidth="54" />
+      <path d="M270 392 L512 596 L754 392" {...pen} strokeWidth="54" />
+      <path d="M512 337 L512 596 M382 486.4 Q456.1 475.8 512 426 Q567.9 475.8 642 486.4" {...pen} strokeWidth="38" />
     </svg>
   );
 }

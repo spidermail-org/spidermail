@@ -130,6 +130,7 @@ dev/release.sh
   - ⌘⌫ (menu) and ⌘Z (Undo bar) go to the text view when one is being typed in (`AppModel.typingTextView`). The Undo bar stays for `undoSeconds(for:)`, the real window.
   - Unsubscribe by email goes through Undo Send. mailto links cannot set Bcc. Invite reply lines are stripped of control characters. AI HTTP refuses redirects (`NoRedirects`) and the on-device model gets smaller input limits (`MailAI.limits`).
   - `dev/release.sh` judges tests by exit status and never publishes a build made with `ALLOW_DIRTY=1`.
+- Icon and brand colour (2026-12-01): the icon is generated, not hand-edited. `design/icon/make-icon.py` holds the geometry (envelope whose flap is a web; hub = flap tip, connecting threads sag toward it) and writes three drawings: full (64 px and up), small (32 px, one thread and one row) and tiny (16 px, envelope only), plus `mark.svg` and `web/app/icon.svg`. `design/icon/build.sh` regenerates them and renders `App/SpiderMail/Assets.xcassets/AppIcon.appiconset` (`ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon` in project.yml). AppKit's SVG renderer does not inherit fill/stroke from a `<g>`: every element carries its own. Accent is violet `#6B4EE6` (dark `#9C82F0`), the icon tile's top colour: `Theme.accent`, `Theme.selection`, and the same tokens in `web/app/globals.css`; the site's `MarkIcon` repeats the small drawing.
 - Still to build: all networking through one module so the network ledger cannot be bypassed (M3).
 
 ## Gotchas

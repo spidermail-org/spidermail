@@ -9,10 +9,11 @@ enum Theme {
     static let card = Color(light: 0xFFFFFF, dark: 0x23242A)
     static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x1F2025)
     static let cardBorder = Color(light: 0xE4E4EA, dark: 0x34353D)
-    static let selection = Color(light: 0xDCEBFD, dark: 0x1E3A5C)
+    static let selection = Color(light: 0xE6E0FB, dark: 0x322A5C)
     static let hover = Color(light: 0xEEEEF3, dark: 0x2C2D34)
     static let field = Color(light: 0xF4F4F6, dark: 0x2A2B31)
-    static let accent = Color(light: 0x1F7AEC, dark: 0x4A9BFF)
+    /// The icon's violet (design/icon/make-icon.py). Change both together, and web/app/globals.css.
+    static let accent = Color(light: 0x6B4EE6, dark: 0x9C82F0)
     static let flag = Color(light: 0xF2A000, dark: 0xFFB524)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
 
