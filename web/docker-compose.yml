@@ -2,6 +2,10 @@
 # nginx reaches the container by name. Build with the public values in .env.local:
 #
 #   docker compose --env-file .env.local up -d --build
+# The project name is set because macroom's site also lives in a folder called `web`: without it both
+# are the Compose project "web", each sees the other as an orphan, and --remove-orphans would stop it.
+name: spidermail
+
 services:
   spidermail:
     build:
