@@ -8,7 +8,11 @@ import SpiderTUI
 enum TerminalApp {
     static func run() -> Never {
         // Snapshot mode for development: render one frame as text after mail loads, then exit.
+        #if DEBUG
         let snapshot = ProcessInfo.processInfo.environment["SPIDER_TUI_SNAPSHOT"]
+        #else
+        let snapshot: String? = nil
+        #endif
         if snapshot == nil, !Terminal.isInteractive {
             FileHandle.standardError.write(Data("spider: run this in a terminal.\n".utf8))
             exit(2)

@@ -201,6 +201,7 @@ private struct AgentSettingsSection: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage(AgentSettings.readKey) private var allowRead = false
     @AppStorage(AgentSettings.changesKey) private var allowChanges = false
+    @AppStorage(AgentSettings.scriptsKey) private var allowScripts = false
     @State private var copied = false
     @State private var hidden = AgentSettings.hiddenAccounts
     @Environment(AppModel.self) private var model
@@ -237,6 +238,9 @@ private struct AgentSettingsSection: View {
                 Spacer()
                 Button("Agent Activity…") { openWindow(id: "agents") }
             }
+            Toggle("Let scripts use the spider command", isOn: $allowScripts)
+            Text("The spider command in your own terminal always works. This also allows it where no terminal is attached (scripts, scheduled jobs, and any agent that can run commands). It shows all mail: the agent settings above do not apply to it.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 }

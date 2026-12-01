@@ -106,7 +106,8 @@ struct ComposeView: View {
         .task { await load() }
         .task(id: snapshot) {
             // Autosave a second after the last change.
-            try? await Task.sleep(for: .seconds(1))
+            // A change cancels this task and starts a new one: return then, or every keystroke saves.
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
             await save()
         }
         .onDisappear {
@@ -317,7 +318,8 @@ struct ComposeView: View {
 
     private func save() async {
         guard !closed, let m = current(), m != lastSaved else { return }
-        await model.saveDraft(draftID, m)
+        // Only a draft that was really written counts as saved; otherwise the next change retries.
+        guard await model.saveDraft(draftID, m) else { return }
         message = m
         lastSaved = m
     }

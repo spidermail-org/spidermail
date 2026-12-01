@@ -38,7 +38,8 @@ struct RootView: View {
             openWindow(id: "compose", value: id)
         }
         .confirmationDialog(
-            model.selectedMessages.count == 1 ? "Delete this message permanently?" : "Delete \(model.selectedMessages.count) messages permanently?",
+            // A selected row can be a whole conversation: count the messages that will go.
+            model.actionTargets.count == 1 ? "Delete this message permanently?" : "Delete \(model.actionTargets.count) messages permanently?",
             isPresented: $model.confirmPermanentDelete
         ) {
             Button("Delete Permanently", role: .destructive) { model.deletePermanentlyConfirmed() }
@@ -58,7 +59,7 @@ struct RootView: View {
         }
         .quickLookPreview($model.previewURL)
         .confirmationDialog("Delete everything in \(model.selectedFolder?.name ?? "this folder") permanently?", isPresented: $model.confirmEmptyFolder) {
-            Button("Delete \(model.messages.count) Conversation\(model.messages.count == 1 ? "" : "s")", role: .destructive) { model.emptyFolderConfirmed() }
+            Button("Delete \(model.emptyFolderCount) Message\(model.emptyFolderCount == 1 ? "" : "s")", role: .destructive) { model.emptyFolderConfirmed() }
         } message: {
             Text("They are removed from the server and cannot be recovered.")
         }

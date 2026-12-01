@@ -16,8 +16,8 @@ const CLAIMS = [
   },
   {
     icon: NoSignalIcon,
-    title: "Nothing else, ever",
-    body: "No analytics, no crash reporter, no account, no read receipts, no cloud AI. The only server the app connects to is your mail provider's.",
+    title: "Nothing behind your back",
+    body: "No analytics, no crash reporter, no account, no read receipts. On its own the app connects only to your mail provider. Anything else happens when you ask for it: a message's images, a one-click unsubscribe, or an AI provider you set up yourself (AI is off until you turn it on). Each of those is listed in the network ledger.",
   },
   {
     icon: LockIcon,

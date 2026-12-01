@@ -130,7 +130,9 @@ enum AIHTTP {
             guard let http = response as? HTTPURLResponse else { throw AIError.badResponse("no HTTP response") }
             let retryable = http.statusCode == 429 || http.statusCode >= 500
             if retryable, attempt == 0 {
-                let wait = min(Double(http.value(forHTTPHeaderField: "retry-after") ?? "") ?? 2, 10)
+                // The server's number, kept between 0 and 10 s (a huge or negative value must not hang or trap).
+                let asked = Double(http.value(forHTTPHeaderField: "retry-after") ?? "") ?? 2
+                let wait = asked.isFinite ? max(0, min(asked, 10)) : 2
                 try await Task.sleep(for: .seconds(wait))
                 continue
             }
@@ -146,6 +148,16 @@ extension URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCache = nil
-        return URLSession(configuration: config)
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
+}
+
+/// A redirect would carry the mail text, and the key header, to a host the user did not choose
+/// and the ledger did not record. AI endpoints answer directly; a redirect is refused and
+/// surfaces as its 3xx status.
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
 }

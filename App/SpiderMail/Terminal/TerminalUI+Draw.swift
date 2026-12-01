@@ -12,8 +12,8 @@ extension TerminalUI {
     func draw(width: Int, height: Int) -> Canvas {
         cursor = nil
         var c = Canvas(width: width, height: height)
-        guard width >= 40, height >= 10 else {
-            c.text("Make the window larger (at least 40×10).", x: 0, y: 0)
+        guard width >= 40, height >= 12 else {
+            c.text("Make the window larger (at least 40×12).", x: 0, y: 0)
             return c
         }
         // Header.
@@ -241,7 +241,8 @@ extension TerminalUI {
         }
         c.hline(x: x, y: row, width: width)
         row += 1
-        let bodyHeight = y + height - row
+        // At the smallest window the header rows use the whole pane: prefix(-1) would trap.
+        let bodyHeight = max(1, y + height - row)
         draft.body.scrollToCursor(width: width, height: bodyHeight)
         let layout = draft.body.layout(width: width)
         for (i, line) in layout.rows.dropFirst(draft.body.scroll).prefix(bodyHeight).enumerated() {

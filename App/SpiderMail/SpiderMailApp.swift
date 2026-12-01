@@ -173,9 +173,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 enum Launcher {
     @MainActor static func main() {
-        if CommandLine.arguments.contains("--tui") { TerminalApp.run() }
-        if CommandLine.arguments.contains("--mcp") { MCPApp.run() }
-        if let i = CommandLine.arguments.firstIndex(of: "--cli") { MCPApp.runCLI(Array(CommandLine.arguments[(i + 1)...])) }
+        // The mode is the first argument only: "--cli search --tui" is a search for "--tui".
+        switch CommandLine.arguments.dropFirst().first {
+        case "--tui": TerminalApp.run()
+        case "--mcp": MCPApp.run()
+        case "--cli": MCPApp.runCLI(Array(CommandLine.arguments.dropFirst(2)))
+        default: break
+        }
         SpiderMailApp.main()
     }
 }
@@ -274,8 +278,11 @@ struct MessageCommands: Commands {
             .keyboardShortcut("e", modifiers: [.option, .command]).disabled(!model.selectedIsServerDraft)
             Divider()
             Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.control, .command]).disabled(none)
-            Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") { model.trash() }
-                .keyboardShortcut(.delete, modifiers: .command).disabled(none)
+            Button(model.inTrashOrJunk ? "Delete Permanently…" : "Move to Trash") {
+                // ⌘⌫ in a text field (search, reply, a compose window) deletes to the start of the line.
+                if let typing = AppModel.typingTextView { typing.deleteToBeginningOfLine(nil) } else { model.trash() }
+            }
+            .keyboardShortcut(.delete, modifiers: .command).disabled(none)
             Menu("Move to") { MoveTargets().environment(model) }.disabled(none)
             Button("Flag / Unflag") { model.toggleFlag() }.keyboardShortcut("l", modifiers: [.shift, .command]).disabled(none)
             Button("Mark as Read / Unread") { model.toggleRead() }.keyboardShortcut("u", modifiers: [.shift, .command]).disabled(none)

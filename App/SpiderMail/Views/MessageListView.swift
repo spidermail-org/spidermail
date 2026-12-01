@@ -372,16 +372,19 @@ struct UndoBar: View {
         HStack {
             Text(offer.label).lineLimit(1)
             Spacer()
-            Button("Undo") { model.undo() }
-                .keyboardShortcut("z", modifiers: .command)
+            Button("Undo") {
+                // ⌘Z while typing undoes the typing, not the mail action.
+                if let typing = AppModel.typingTextView { typing.undoManager?.undo() } else { model.undo() }
+            }
+            .keyboardShortcut("z", modifiers: .command)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .padding(10)
         .task(id: offer.id) {
-            // Longer than the 5 s move window: after it, undo can no longer cancel a move.
-            try? await Task.sleep(for: .seconds(8))
+            // The bar stays exactly as long as the action can still be taken back.
+            do { try await Task.sleep(for: .seconds(model.undoSeconds(for: offer))) } catch { return }
             model.dismissUndo(offer.id)
         }
     }

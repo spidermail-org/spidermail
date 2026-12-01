@@ -30,14 +30,21 @@ TEAM=$(sed -nE 's/^DEVELOPMENT_TEAM *= *([A-Z0-9]+).*/\1/p' App/Signing.xcconfig
 IDENTITY=$(security find-identity -v -p codesigning | grep "Developer ID Application: .*($TEAM)" | head -1 | awk '{print $2}')
 [[ -n "$IDENTITY" ]] || fail "no 'Developer ID Application' certificate for team $TEAM in the Keychain"
 
+DIRTY=0
 if [[ -n "$(git status --porcelain)" ]]; then
-  [[ "${ALLOW_DIRTY:-}" == 1 ]] || fail "uncommitted changes (ALLOW_DIRTY=1 to build anyway; never for a published release)"
+  [[ "${ALLOW_DIRTY:-}" == 1 ]] || fail "uncommitted changes (ALLOW_DIRTY=1 to build anyway; such a build is never published)"
+  DIRTY=1
 fi
 
 step "Tests"
-RESULTS=$(swift test 2>&1 | grep -E "^(✔|✘) Test run" || true)
-print -r -- "$RESULTS"
-[[ -n "$RESULTS" && "$RESULTS" != *"✘"* ]] || fail "tests failed"
+# Judged by the exit status, not by looking for marks in the output: a crash or a build error
+# prints no failed-test line at all.
+TESTLOG="$ROOT/.build/release-tests.log"
+if ! swift test > "$TESTLOG" 2>&1; then
+  grep -E "✘|error:" "$TESTLOG" | head -30
+  fail "tests failed (log: $TESTLOG)"
+fi
+grep -E "^✔ Test run" "$TESTLOG" || fail "tests ran but reported no results (log: $TESTLOG)"
 
 step "Archive (Release, Developer ID)"
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -105,6 +112,9 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   grep -q "status: Accepted" "$OUT/notary.log" || fail "notarization was not accepted (see: xcrun notarytool log <id> --keychain-profile $NOTARY_PROFILE)"
   xcrun stapler staple "$DMG"
   spctl --assess --type open --context context:primary-signature -v "$DMG" || fail "Gatekeeper rejects the .dmg"
+
+  # The site lists only builds that anyone can rebuild from a commit.
+  [[ "$DIRTY" == 0 ]] || { print "\nNotarized, but built from uncommitted changes: not added to the site's release list."; exit 0; }
 
   step "Publish to the site's release list"
   # Only a notarized build gets here. The DMG is kept in releases/ (gitignored) for upload, and

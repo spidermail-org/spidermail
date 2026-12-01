@@ -47,8 +47,8 @@ public enum SignInMail {
         return false
     }
 
-    // NSRegularExpression: Swift Regex has no lookbehind. Immutable after creation, so safe to share.
-    nonisolated(unsafe) static let codePattern = try! NSRegularExpression(
+    // NSRegularExpression: Swift Regex has no lookbehind.
+    static let codePattern = try! NSRegularExpression(
         pattern: #"(?<![\d\p{L}#/.,:-])(\d{3}[ -]\d{3}|\d{4,8}|[A-Z0-9]{3}-[A-Z0-9]{3})(?![\d\p{L}/%]|[.,]\d)"#)
     static let codeWords = ["code", "passcode", "otp", "pin", "one-time", "verification", "código", "bestätigungscode", "vérification"]
 

@@ -18,7 +18,9 @@ ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
 RUN npm run build
 
 FROM base AS runtime
-ENV NODE_ENV=production
+# HOSTNAME: Next's standalone server binds to it. Docker sets it to the container ID, which
+# resolves to one interface only; the health check below asks 127.0.0.1.
+ENV NODE_ENV=production HOSTNAME=0.0.0.0
 WORKDIR /app
 COPY --from=builder --chown=node:node /app/.next/standalone ./
 COPY --from=builder --chown=node:node /app/.next/static ./.next/static

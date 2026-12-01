@@ -260,7 +260,8 @@ public struct MailTools: MCPToolProvider {
         let found = visible(try store.search(query, limit: 300).filter { ids.contains($0.accountID) }).prefix(limit(arguments))
         log(client, "search_mail", "Searched for \"\(query.prefix(80))\": \(found.count) result\(found.count == 1 ? "" : "s")")
         var note = ""
-        if found.isEmpty { note = "\nNo matches in mail stored on this Mac. Older mail that was never downloaded can be searched in the Spider Mail app." }
+        // Only for agents: the user's own command prints the JSON alone, so `--json` stays parseable.
+        if found.isEmpty, !asUser { note = "\nNo matches in mail stored on this Mac. Older mail that was never downloaded can be searched in the Spider Mail app." }
         return MCPToolResult(untrusted("\n") + json(["messages": .array(found.map(summary))]) + note)
     }
 
@@ -313,8 +314,10 @@ public struct MailTools: MCPToolProvider {
         if arguments["include_thread"] == .bool(true), let thread = message.threadID {
             let members = visible(try store.threadMessages(accountID: message.accountID, threadID: thread), includeJunk: true)
                 .sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+            // One wait for the whole conversation, not one per message (15 x 15 s would stall the agent).
+            let deadline = Date().addingTimeInterval(bodyWait)
             for m in members.suffix(15) {
-                let stored = try await body(of: m)
+                let stored = Date() < deadline ? try await body(of: m) : try m.id.flatMap { try store.body(messageRowID: $0) }
                 if hiddenByText(m, stored) {
                     parts.append("id: \(m.id ?? 0)\n[Not shown: sign-in mail. " + Self.hiddenNote + "]")
                 } else {

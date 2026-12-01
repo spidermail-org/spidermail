@@ -113,6 +113,8 @@ final class AppModel {
 
     private var store: MailStore?
     private(set) var ledger: NetworkLedger?
+    /// Accounts whose interrupted sends were handed back as drafts in this launch.
+    private var recoveredSends: Set<String> = []
     private var pushTask: Task<Void, Never>?
     private var bodyTask: Task<Void, Never>?
 
@@ -203,6 +205,8 @@ final class AppModel {
                 try await connect(config, credential: credential)
                 if attempt > 0 { status = "\(config.email) connected" }
                 return
+            } catch is CancellationError {
+                return  // superseded by a newer attempt, or the account was removed
             } catch {
                 if Self.isAuthenticationFailure(error) {
                     report(error, account: config.email)
@@ -376,11 +380,21 @@ final class AppModel {
         guard let store, let ledger else { return }
         if let old = runtimes.removeValue(forKey: config.id) {  // re-adding an account: replace its connection
             old.stop()
-            await old.session.disconnect()
+            Task.detached { await old.session.disconnect() }  // not awaited: a dead socket can hang
         }
         status = "Connecting \(config.email)..."
         let session = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, credential: credential,
                                                              ledger: ledger, accountID: config.id)
+        // Everything below runs after a wait, during which the account may have been removed, this
+        // attempt cancelled (a catch-up started a newer one) or another attempt finished first.
+        // Registering then would leave two live connections for one account, one of them unowned.
+        func stillWanted() -> Bool {
+            !Task.isCancelled && accounts.contains { $0.id == config.id } && runtimes[config.id] == nil
+        }
+        guard stillWanted() else {
+            Task.detached { await session.disconnect() }
+            throw CancellationError()
+        }
         let smtp = config.smtp.map {
             SwiftMailSMTPTransport(endpoint: $0, username: config.username, credential: credential, ledger: ledger, accountID: config.id)
         }
@@ -393,6 +407,10 @@ final class AppModel {
         } catch {
             Task.detached { await session.disconnect() }
             throw error
+        }
+        guard stillWanted() else {
+            Task.detached { await session.disconnect() }
+            throw CancellationError()
         }
         // Registered only once its folders are known: actions look up Archive/Trash from them,
         // and the retry loop runs while an account has no runtime.
@@ -409,10 +427,13 @@ final class AppModel {
             reloadMessages()
         }
         scheduleFlush(config.id, after: 0)  // send anything left queued from a previous run
-        // A send interrupted by a crash may have gone out: never resend it, hand it back.
-        let interrupted = try await syncer.recoverInterruptedSends()
-        if !interrupted.isEmpty {
-            lastError = interrupted.map { "\"\($0.subject)\": \($0.note)" }.joined(separator: "\n\n")
+        // A send interrupted by a crash may have gone out: never resend it, hand it back. Once per
+        // launch only: on a later reconnect, a row marked "sending" is a send in flight right now.
+        if recoveredSends.insert(config.id).inserted {
+            let interrupted = try await syncer.recoverInterruptedSends()
+            if !interrupted.isEmpty {
+                lastError = interrupted.map { "\"\($0.subject)\": \($0.note)" }.joined(separator: "\n\n")
+            }
         }
         reloadDrafts()
         scheduleSendFlush(config.id, after: 0)
@@ -425,7 +446,7 @@ final class AppModel {
         connectTasks.removeValue(forKey: config.id)?.cancel()
         if let runtime = runtimes.removeValue(forKey: config.id) {
             runtime.stop()
-            await runtime.session.disconnect()
+            Task.detached { await runtime.session.disconnect() }
         }
         if selectedFolder?.accountID == config.id || (selectedFolder == .allInboxes && accounts.count <= 2) {
             pushTask?.cancel()
@@ -902,6 +923,7 @@ final class AppModel {
         invite = nil
         aiCard = nil
         aiTask?.cancel()
+        aiBusy = nil  // the cancelled task belongs to the previous message and will not clear it
         bodyTask?.cancel()
         // The message's own account and folder: unified and search lists mix both.
         guard let message = selectedMessage, let syncer = syncer(message.accountID) else { return }
@@ -1279,11 +1301,6 @@ final class AppModel {
         } catch { report(error) }
     }
 
-    /// The addresses a draft can be sent from (more than one only when the account has aliases).
-    func identities(forDraft draftID: Int64) -> [MailAddress] {
-        draftAccount(draftID).flatMap(config)?.identities ?? []
-    }
-
     /// One address a message can be sent from, and the account it belongs to.
     struct Sender: Hashable, Identifiable {
         let accountID: String
@@ -1506,6 +1523,21 @@ final class AppModel {
     }
     private(set) var undoOffer: UndoOffer?
 
+    /// How long an offer can still be taken back, which is how long its bar stays.
+    func undoSeconds(for offer: UndoOffer) -> TimeInterval {
+        switch offer.target {
+        case .send: AccountSyncer.defaultUndoSendDelay
+        case .changes, .snooze: undoWindow
+        }
+    }
+
+    /// The text view being typed in, if any. Menu and button key equivalents fire window-wide, so
+    /// ⌘⌫ and ⌘Z must go to it instead of acting on mail.
+    static var typingTextView: NSTextView? {
+        guard let view = NSApp.keyWindow?.firstResponder as? NSTextView, view.isEditable else { return nil }
+        return view
+    }
+
     /// In Trash or Junk, Delete means "delete permanently" and needs confirmation. Decided by
     /// each selected message's own folder role (lists can mix folders and accounts).
     /// The selected message sits in a Drafts folder (saved by another device, or a copy of one
@@ -1570,20 +1602,26 @@ final class AppModel {
         case .folder(let account, let name): targets = [(account, name)]
         default: return
         }
+        // "All" means all of what is on screen. With a search showing, that is not the folder.
+        guard !isSearching else { status = "Clear the search to mark the whole folder as read"; return }
+        let tab = showsTabs ? inboxTab : nil
         Task {
             var count = 0
             var tickets: [UndoTicket] = []
+            var cleared: [Int64] = []
             for target in targets {
                 guard let syncer = syncer(target.accountID) else { continue }
-                let unread = ((try? store.messages(accountID: target.accountID, mailbox: target.mailbox, limit: 5000)) ?? []).filter { !$0.seen }
+                let unread = ((try? store.messages(accountID: target.accountID, mailbox: target.mailbox, limit: 100_000)) ?? [])
+                    .filter { !$0.seen && (tab == nil || $0.category == tab) }
                 guard !unread.isEmpty else { continue }
                 do {
                     tickets.append(try await syncer.perform(.markRead(true), mailbox: target.mailbox, uids: unread.map(\.uid)))
                     count += unread.count
+                    cleared += unread.compactMap(\.id)
                     scheduleFlush(target.accountID, after: 0)
                 } catch { report(error) }
             }
-            MailNotifier.shared.clear(rowIDs: [])
+            MailNotifier.shared.clear(rowIDs: cleared)
             reloadMessages()
             for target in targets { reloadFolders(of: target.accountID) }
             if count > 0 { undoOffer = UndoOffer(label: "Marked \(count) message\(count == 1 ? "" : "s") as read", target: .changes(tickets)) }
@@ -1600,6 +1638,12 @@ final class AppModel {
     var confirmEmptyFolder = false
 
     /// Permanently deletes everything in the Trash or Junk folder on screen (after confirmation).
+    /// Messages "Empty" will delete: every message in the folder, not the rows on screen.
+    var emptyFolderCount: Int {
+        guard let store, case .folder(let account, let name)? = selectedFolder else { return 0 }
+        return ((try? store.messages(accountID: account, mailbox: name, limit: 100_000)) ?? []).count
+    }
+
     func emptyFolderConfirmed() {
         guard let store, case .folder(let account, let name)? = selectedFolder, let syncer = syncer(account) else { return }
         let uids = ((try? store.messages(accountID: account, mailbox: name, limit: 100_000)) ?? []).map(\.uid)
@@ -1723,7 +1767,7 @@ final class AppModel {
             for (key, group) in groups {
                 guard let syncer = syncer(key.account) else { continue }
                 do {
-                    try await syncer.perform(.markRead(true), mailbox: key.mailbox, uids: group.map(\.uid))
+                    _ = try await syncer.perform(.markRead(true), mailbox: key.mailbox, uids: group.map(\.uid))
                     scheduleFlush(key.account, after: 0)
                 } catch {
                     report(error)
@@ -1736,9 +1780,12 @@ final class AppModel {
     /// Sends an account's due outbox changes after `delay`. Changes the server rejected were
     /// rolled back by the syncer; say so. Flag changes that hit an error are retried later.
     private func scheduleFlush(_ accountID: String, after delay: TimeInterval) {
-        guard let syncer = syncer(accountID) else { return }
+        guard syncer(accountID) != nil else { return }
         Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            // Looked up after the wait: a catch-up may have replaced the connection meanwhile, and
+            // the old syncer's session is closed. (The new connection flushes when it comes up.)
+            guard let syncer = self?.syncer(accountID) else { return }
             do {
                 let result = try await syncer.flushOutbox()
                 guard let self else { return }
@@ -1797,7 +1844,12 @@ final class AppModel {
 
     /// Queues the draft to be sent at `date` (the first time the app is running at or after it).
     func sendLater(draftID: Int64, _ message: OutgoingMessage, at date: Date) async -> Bool {
-        guard let account = draftAccount(draftID), let syncer = syncer(account) else { return false }
+        guard let account = draftAccount(draftID) else { return false }
+        guard let syncer = syncer(account) else {
+            await saveDraft(draftID, message)
+            lastError = "\(account) is not connected, so this cannot be scheduled yet. It is saved as a draft."
+            return false
+        }
         do {
             _ = try await syncer.queueSend(message, fromDraft: draftID, at: date)
             reloadDrafts()
@@ -1903,24 +1955,38 @@ final class AppModel {
         do { try store?.setSignature(accountID: accountID, text: text) } catch { report(error) }
     }
 
+    // Drafts live in the store. Reading, saving and discarding one must work while its account
+    // is offline, still connecting or failed to sign in: otherwise the compose window opens
+    // empty or silently stops saving what is typed.
+
     func loadDraft(_ id: Int64) async -> (message: OutgoingMessage, note: String?)? {
-        guard let account = draftAccount(id), let syncer = syncer(account) else { return nil }
-        return try? await syncer.draft(id: id)
+        guard let record = try? store?.draft(id: id), let message = try? OutgoingMessage.decoded(record.payload) else { return nil }
+        return (message, record.note)
     }
 
-    func saveDraft(_ id: Int64, _ message: OutgoingMessage) async {
-        guard let account = draftAccount(id), let syncer = syncer(account) else { return }
+    /// Returns false when the draft could not be written (the caller must keep trying).
+    @discardableResult
+    func saveDraft(_ id: Int64, _ message: OutgoingMessage) async -> Bool {
+        guard let store, let account = draftAccount(id) else { return false }
         do {
-            try await syncer.saveDraft(message, id: id)
+            _ = try store.saveDraft(DraftRecord(id: id, accountID: account, payload: try message.encoded()))
             reloadDrafts()
+            return true
         } catch {
             report(error)
+            return false
         }
+    }
+
+    /// The account's syncer, or one that only queues (no connection) while the account is offline.
+    private func draftSyncer(_ accountID: String) -> AccountSyncer? {
+        if let syncer = syncer(accountID) { return syncer }
+        return store.map { AccountSyncer(accountID: accountID, store: $0, session: OfflineIMAPSession()) }
     }
 
     /// Deletes the draft here and queues removal of its server copy.
     func deleteDraft(_ id: Int64) {
-        guard let account = draftAccount(id), let syncer = syncer(account) else { return }
+        guard let account = draftAccount(id), let syncer = draftSyncer(account) else { return }
         Task {
             do {
                 try await syncer.discardDraft(id: id)
@@ -1947,7 +2013,12 @@ final class AppModel {
 
     /// Queues the message (Undo Send window) and closes the draft. Returns false if it was refused.
     func send(draftID: Int64, _ message: OutgoingMessage) async -> Bool {
-        guard let account = draftAccount(draftID), let syncer = syncer(account) else { return false }
+        guard let account = draftAccount(draftID) else { return false }
+        guard let syncer = syncer(account) else {
+            await saveDraft(draftID, message)
+            lastError = "\(account) is not connected, so this cannot be sent yet. It is saved as a draft."
+            return false
+        }
         do {
             let ticket = try await syncer.queueSend(message, fromDraft: draftID)
             reloadDrafts()
@@ -1979,9 +2050,10 @@ final class AppModel {
     }
 
     private func scheduleSendFlush(_ accountID: String, after delay: TimeInterval) {
-        guard let syncer = syncer(accountID) else { return }
+        guard syncer(accountID) != nil else { return }
         Task { [weak self] in
             if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let syncer = self?.syncer(accountID) else { return }  // see scheduleFlush
             do {
                 let result = try await syncer.flushSends()
                 guard let self else { return }

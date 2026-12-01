@@ -6,7 +6,7 @@ const FEATURES = [
   { icon: TabsIcon, title: "Primary, Updates, Promos", body: "Sorted on your Mac from the message headers. A person writing to you always lands in Primary, and moving a sender once teaches the app for good." },
   { icon: ReplyIcon, title: "To Reply", body: "Conversations from the last two weeks where someone asked you something and the last word is not yours yet." },
   { icon: ClockIcon, title: "Snooze", body: "Later today, tomorrow, the weekend or next week. The message comes back to its folder, unread, while Spider Mail is open." },
-  { icon: UndoIcon, title: "Undo Send, and undo everything else", body: "Ten seconds to take a message back. Archive, delete and move wait five seconds, so undo is real, not a second request to the server." },
+  { icon: UndoIcon, title: "Undo Send, and undo everything else", body: "Ten seconds to take a message back. Archive, delete and move wait ten seconds too (you can set 5 to 60), so undo is real, not a second request to the server." },
   { icon: InboxesIcon, title: "All your accounts in one inbox", body: "Gmail and any IMAP account side by side, in one All inboxes view or one at a time. Drafts are kept on your server too, so they are there on your other devices." },
   { icon: SearchIcon, title: "Search that reaches the server", body: "Instant results from mail on this Mac, then your server is searched for older mail that was never downloaded." },
   { icon: UnsubscribeIcon, title: "Unsubscribe in one click", body: "Using the standard one-click method where a sender supports it, and a warning before any unsubscribe page opens in your browser." },

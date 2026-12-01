@@ -20,6 +20,12 @@ enum AgentSettings {
         UserDefaults.standard.set(set.sorted(), forKey: hiddenAccountsKey)
     }
 
+    /// The `spider` commands show mail without the agent rules (they are the user's own). An
+    /// agent with a shell could run them too, so without a terminal attached they need this
+    /// switch. A speed bump, not a wall: a program can fake a terminal.
+    static let scriptsKey = "agentsAllowScripts"
+    static var allowsScripts: Bool { UserDefaults.standard.bool(forKey: scriptsKey) }
+
     static var permissions: AgentPermissions {
         #if DEBUG
         // Development only: test the server without changing the saved setting.
@@ -56,7 +62,9 @@ enum MCPApp {
                     engineRunning: { EngineLock.isHeldElsewhere })
                 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
                 let server = MCPServer(provider: tools, version: version)
-                for try await line in FileHandle.standardInput.bytes.lines {
+                // readLine splits on line feeds only. `bytes.lines` also splits on U+2028, U+2029 and
+                // U+0085, which may appear raw inside a JSON string and would cut a message in two.
+                while let line = readLine(strippingNewline: true) {
                     if let response = await server.handle(line: line) {
                         FileHandle.standardOutput.write(Data((response + "\n").utf8))
                     }
@@ -72,6 +80,14 @@ enum MCPApp {
     /// `Spider Mail --cli <command> ...`: the scriptable `spider` commands. The Mac's own user,
     /// so no agent settings apply; like the MCP server it only reads the store and queues changes.
     static func runCLI(_ arguments: [String]) -> Never {
+        guard isatty(STDIN_FILENO) == 1 || isatty(STDOUT_FILENO) == 1 || isatty(STDERR_FILENO) == 1 || AgentSettings.allowsScripts else {
+            FileHandle.standardError.write(Data("""
+                spider: no terminal is attached, so this looks like a script or an agent. To allow that, turn on \
+                "Let scripts use the spider command" in Spider Mail > Settings > Agents. (Agents should use the MCP \
+                server, which follows the agent settings.)\n
+                """.utf8))
+            exit(2)
+        }
         Task.detached {
             do {
                 guard let key = try Keychain.read(service: AccountConfig.storeKeyService, account: "default") else {
