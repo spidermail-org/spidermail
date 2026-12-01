@@ -44,7 +44,7 @@ if ! swift test > "$TESTLOG" 2>&1; then
   grep -E "✘|error:" "$TESTLOG" | head -30
   fail "tests failed (log: $TESTLOG)"
 fi
-grep -E "^✔ Test run" "$TESTLOG" || fail "tests ran but reported no results (log: $TESTLOG)"
+grep -E "^✔ Test run with" "$TESTLOG" || fail "tests ran but reported no results (log: $TESTLOG)"
 
 step "Archive (Release, Developer ID)"
 rm -rf "$OUT" && mkdir -p "$OUT"
