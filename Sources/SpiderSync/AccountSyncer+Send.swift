@@ -65,6 +65,14 @@ extension AccountSyncer {
         return id
     }
 
+    /// Hands a draft to another account because its From address changed. This account's copy in
+    /// its server Drafts folder is queued for removal; the draft will be mirrored and sent by
+    /// the new account from now on.
+    public func releaseDraft(id: Int64, to newAccountID: String) throws {
+        try removeServerCopy(ofDraft: id)
+        try store.setDraftAccount(id: id, accountID: newAccountID)
+    }
+
     /// Deletes a draft here and (through the outbox) its copy on the server.
     public func discardDraft(id: Int64) throws {
         try removeServerCopy(ofDraft: id)

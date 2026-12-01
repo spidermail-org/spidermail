@@ -1259,6 +1259,52 @@ final class AppModel {
         draftAccount(draftID).flatMap(config)?.identities ?? []
     }
 
+    /// One address a message can be sent from, and the account it belongs to.
+    struct Sender: Hashable, Identifiable {
+        let accountID: String
+        let address: MailAddress
+        var id: String { accountID + "|" + address.address.lowercased() }
+    }
+
+    /// Every address you can send from: each account that can send, then its aliases.
+    var senders: [Sender] {
+        accounts.filter { $0.smtp != nil }.flatMap { account in account.identities.map { Sender(accountID: account.id, address: $0) } }
+    }
+
+    /// Changes who a draft is from. Picking another account moves the draft to that account
+    /// (it is then saved, mirrored and sent there) and swaps the signature if it is still the
+    /// untouched one. Returns the message to keep editing, or nil if nothing changed.
+    func changeSender(draftID: Int64, _ message: OutgoingMessage, to sender: Sender) async -> OutgoingMessage? {
+        guard let oldAccount = draftAccount(draftID) else { return nil }
+        var updated = message
+        updated.from = sender.address
+        if oldAccount != sender.accountID {
+            guard let oldSyncer = syncer(oldAccount), syncer(sender.accountID) != nil else {
+                lastError = "\(config(sender.accountID)?.email ?? sender.accountID) is not connected yet. Try again in a moment."
+                return nil
+            }
+            let oldBlock = ComposeFactory.signatureBlock(signature(for: oldAccount))
+            let newBlock = ComposeFactory.signatureBlock(signature(for: sender.accountID))
+            if oldBlock != newBlock {
+                if !oldBlock.isEmpty, let range = updated.text.range(of: oldBlock) {
+                    updated.text.replaceSubrange(range, with: newBlock)
+                } else if oldBlock.isEmpty, !newBlock.isEmpty, updated.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    updated.text = newBlock
+                }
+                updated.rich = nil  // the signature text changed; formatting is rebuilt from the text
+            }
+            do {
+                try await oldSyncer.releaseDraft(id: draftID, to: sender.accountID)
+                scheduleFlush(oldAccount, after: 0)
+            } catch {
+                report(error)
+                return nil
+            }
+        }
+        await saveDraft(draftID, updated)
+        return updated
+    }
+
     // MARK: Templates
 
     private(set) var templates: [MailTemplate] = []

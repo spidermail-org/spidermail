@@ -129,22 +129,37 @@ struct ComposeView: View {
             RoundIconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc) { showBcc.toggle() }
             RoundIconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
         }
-        .padding(.leading, 78)   // room for the traffic lights
-        .padding(.trailing, 12).padding(.top, 10).padding(.bottom, 8)
+        // The traffic lights get their own strip above the title, as in the main window's sidebar.
+        .padding(.leading, 18).padding(.trailing, 12).padding(.top, 30).padding(.bottom, 8)
     }
 
     private var fields: some View {
         VStack(spacing: 0) {
             Divider()
-            let identities = model.identities(forDraft: draftID)
             fieldRow("From") {
-                if identities.count > 1, message != nil {
-                    Picker("", selection: Binding(get: { message?.from ?? identities[0] }, set: { message?.from = $0; fromChanged += 1 })) {
-                        ForEach(identities, id: \.self) { Text($0.display).tag($0) }
+                let senders = model.senders
+                if senders.count > 1, let current = message {
+                    // Any account that can send, and its aliases. Another account takes the draft over.
+                    Menu {
+                        ForEach(senders) { sender in
+                            Button {
+                                Task { await changeSender(to: sender) }
+                            } label: {
+                                if sender.address.address.caseInsensitiveCompare(current.from.address) == .orderedSame { Label(sender.address.display, systemImage: "checkmark") }
+                                else { Text(sender.address.display) }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(current.from.address)
+                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                        }
+                        .contentShape(.rect)
                     }
-                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                    .help("Choose the account or address to send from")
                 } else {
-                    Text(model.sendingAccountEmail(draftID: draftID) ?? "").foregroundStyle(.secondary)
+                    Text(message?.from.address ?? model.sendingAccountEmail(draftID: draftID) ?? "").foregroundStyle(.secondary)
                 }
                 Spacer()
             }
@@ -305,6 +320,19 @@ struct ComposeView: View {
         await model.saveDraft(draftID, m)
         message = m
         lastSaved = m
+    }
+
+    /// Switches the sender. The editor's text is written to the draft first, then reloaded,
+    /// because the signature may change with the account.
+    private func changeSender(to sender: AppModel.Sender) async {
+        guard let m = current() else { return }
+        guard let updated = await model.changeSender(draftID: draftID, m, to: sender) else { return }
+        message = updated
+        lastSaved = updated
+        if updated.text != m.text || updated.rich != m.rich {
+            content = RichTextConversion.attributed(updated.rich ?? RichText.fromPlain(updated.text))
+        }
+        fromChanged += 1
     }
 
     /// Puts a template's text at the cursor (and its subject, if the subject is still empty).

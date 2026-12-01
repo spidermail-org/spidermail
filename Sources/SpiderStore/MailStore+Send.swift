@@ -116,6 +116,14 @@ extension MailStore {
         }
     }
 
+    /// Moves a draft to another account (its From changed). The old account's server copy is no
+    /// longer this draft's: the caller queues its removal first.
+    public func setDraftAccount(id: Int64, accountID: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE draft SET accountID = ?, serverFolder = NULL, serverUID = NULL WHERE id = ?", arguments: [accountID, id])
+        }
+    }
+
     /// The local draft that owns a given server copy, if any.
     public func draft(accountID: String, serverFolder: String, serverUID: Int64) throws -> DraftRecord? {
         try dbQueue.read { db in

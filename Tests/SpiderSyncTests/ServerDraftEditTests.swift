@@ -93,3 +93,37 @@ import Testing
         #expect(await server.subjects(in: "Drafts").isEmpty)
     }
 }
+
+@Suite struct DraftChangesAccountTests {
+    /// Changing From to another account: the old account's server copy is removed, and the new
+    /// account owns, mirrors and can send the draft.
+    @Test func draftMovesToTheOtherAccount() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-draftmove-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+        let serverA = FakeIMAPSession(), serverB = FakeIMAPSession()
+        try await serverA.createFolder("Drafts")
+        try await serverB.createFolder("Drafts")
+        let a = AccountSyncer(accountID: "a", store: store, session: serverA)
+        let b = AccountSyncer(accountID: "b", store: store, session: serverB)
+        try await a.syncFolderList()
+        try await b.syncFolderList()
+
+        var message = OutgoingMessage(from: MailAddress(address: "a@spider.test"), to: [MailAddress(address: "elin@northwind.example")], subject: "Moving", text: "x")
+        let id = try await a.saveDraft(message)
+        #expect(try await a.mirrorDraft(id: id))
+        #expect(await serverA.subjects(in: "Drafts") == ["Moving"])
+
+        try await a.releaseDraft(id: id, to: "b")
+        try await a.flushOutbox(now: .distantFuture)
+        #expect(await serverA.subjects(in: "Drafts").isEmpty)                 // no stale copy left behind
+        #expect(try store.drafts(accountID: "a").isEmpty)
+        #expect(try store.drafts(accountID: "b").map(\.id) == [id])
+
+        message.from = MailAddress(address: "b@spider.test")
+        _ = try await b.saveDraft(message, id: id)
+        #expect(try await b.mirrorDraft(id: id))
+        #expect(await serverB.subjects(in: "Drafts") == ["Moving"])
+        #expect(try await b.draft(id: id)?.message.from.address == "b@spider.test")
+    }
+}
