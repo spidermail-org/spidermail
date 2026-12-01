@@ -148,8 +148,18 @@ public final class SwiftMailIMAPSession: IMAPSession {
 
     public func move(uids: [UInt32], to folder: String) async throws {
         guard !uids.isEmpty else { return }
-        // MOVE where supported, otherwise COPY + \Deleted + EXPUNGE (SwiftMail's fallback).
-        try await server.move(messages: UIDSet(uids.map { UID($0) }), to: folder)
+        let set = UIDSet(uids.map { UID($0) })
+        if await server.supportsMove {
+            // The server's own MOVE: atomic, touches only these messages.
+            try await server.move(messages: set, to: folder, fallback: .disabled)
+        } else if await server.supportsUIDPlus {
+            // COPY, mark \Deleted, then UID EXPUNGE of exactly these UIDs.
+            try await server.move(messages: set, to: folder)
+        } else {
+            // Without MOVE and UIDPLUS the only way is a plain EXPUNGE, which would also remove
+            // every message another mail program had marked for deletion in this folder.
+            throw NotSupported(description: "This server cannot move messages safely (it has neither MOVE nor UIDPLUS).")
+        }
     }
 
     public func supportsUIDPlus() async -> Bool { await server.supportsUIDPlus }

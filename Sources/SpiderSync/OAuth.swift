@@ -209,7 +209,7 @@ public final class LoopbackReceiver: @unchecked Sendable {
             let result = Self.parse(request: data.flatMap { String(data: $0, encoding: .utf8) } ?? "", expectedState: self.expectedState)
             let page = switch result {
             case .success: "Signed in. You can close this tab and return to Spider Mail."
-            case .failure(let error): "Sign-in did not complete: \(error.description). You can close this tab."
+            case .failure(let error): "Sign-in did not complete: \(Self.htmlEscaped(error.description)). You can close this tab."
             }
             let body = Data("<!doctype html><meta charset=utf-8><title>Spider Mail</title><p style=\"font:16px -apple-system,sans-serif;margin:40px\">\(page)</p>".utf8)
             let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -234,12 +234,20 @@ public final class LoopbackReceiver: @unchecked Sendable {
             return .failure(OAuthError("not a sign-in redirect"))
         }
         let items = Dictionary((url.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        guard items["code"] != nil || items["error"] != nil else { return .failure(OAuthError("not a sign-in redirect")) }
+        // State first: only the sign-in we started may end it, with a code or with an error.
+        // Anything else on this port (another local page probing it) is ignored.
+        guard items["state"] == expectedState else { return .failure(OAuthError("not a sign-in redirect")) }
         if let error = items["error"] {
             return .failure(OAuthError(items["error_description"] ?? error))
         }
         guard let code = items["code"] else { return .failure(OAuthError("not a sign-in redirect")) }
-        guard items["state"] == expectedState else { return .failure(OAuthError("the response did not match this sign-in (state mismatch)")) }
         return .success(code)
+    }
+
+    static func htmlEscaped(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 }
 

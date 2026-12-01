@@ -71,6 +71,8 @@ public final class MailStore: Sendable {
         // The MCP server process reads and queues changes while the app syncs: wait for the
         // other process's short write instead of failing with SQLITE_BUSY.
         config.busyMode = .timeout(5)
+        // WAL: the other process's reads no longer wait for our writes (and ours for theirs).
+        config.journalMode = .wal
         config.prepareDatabase { db in
             // Raw 256-bit key, skips SQLCipher's PBKDF2 (the key is already random, not a password).
             try db.execute(sql: "PRAGMA key = \"x'\(key.hexString)'\"")
@@ -118,6 +120,7 @@ public final class MailStore: Sendable {
         registerAgentMigration(&m)    // v13, MailStore+Agent.swift
         registerContactMigration(&m)  // v14, MailStore+Contacts.swift
         registerTemplateMigration(&m) // v15, MailStore+Templates.swift
+        registerOutboxClaimMigration(&m) // v16, MailStore+Outbox.swift
         return m
     }
 

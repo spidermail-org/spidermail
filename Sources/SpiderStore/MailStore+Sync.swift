@@ -178,10 +178,22 @@ extension MailStore {
     public func resetFolder(accountID: String, name: String) throws {
         try dbQueue.write { db in
             _ = try StoredMessage.filter(Column("accountID") == accountID && Column("mailbox") == name).deleteAll(db)
+            // Queued changes name UIDs of the old numbering: sending them now would flag, move or
+            // permanently delete different messages.
+            try db.execute(sql: "DELETE FROM pending_change WHERE accountID = ? AND mailbox = ?", arguments: [accountID, name])
+            try db.execute(sql: "UPDATE draft SET serverFolder = NULL, serverUID = NULL WHERE accountID = ? AND serverFolder = ?", arguments: [accountID, name])
             try db.execute(
-                sql: "UPDATE folder SET uidValidity = NULL, uidNext = NULL, highestModSeq = NULL WHERE accountID = ? AND name = ?",
+                sql: "UPDATE folder SET uidValidity = NULL, uidNext = NULL, highestModSeq = NULL, lastSyncedAt = NULL WHERE accountID = ? AND name = ?",
                 arguments: [accountID, name]
             )
+        }
+    }
+
+    /// Records a folder's UIDVALIDITY without touching its sync checkpoints (first contact by
+    /// server search, before the folder has ever been synced).
+    public func setFolderUIDValidity(accountID: String, name: String, _ value: Int64) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE folder SET uidValidity = ? WHERE accountID = ? AND name = ?", arguments: [value, accountID, name])
         }
     }
 
@@ -255,9 +267,16 @@ extension MailStore {
     public func deleteMessages(accountID: String, mailbox: String, uids: some Collection<Int64>) throws -> Int {
         guard !uids.isEmpty else { return 0 }
         return try dbQueue.write { db in
-            try StoredMessage
-                .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && uids.contains(Column("uid")))
-                .deleteAll(db)
+            // In chunks: one bound variable per UID, and SQLite caps the number of variables.
+            var deleted = 0
+            let all = Array(uids)
+            for start in stride(from: 0, to: all.count, by: 5000) {
+                let chunk = all[start..<min(start + 5000, all.count)]
+                deleted += try StoredMessage
+                    .filter(Column("accountID") == accountID && Column("mailbox") == mailbox && chunk.contains(Column("uid")))
+                    .deleteAll(db)
+            }
+            return deleted
         }
     }
 

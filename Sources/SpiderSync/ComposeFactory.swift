@@ -34,7 +34,11 @@ public enum ComposeFactory {
         let header = try EMLParser.parse(raw).header
         // The address it was sent To wins over one that was only copied.
         let to = addresses(header.toAddresses), copied = addresses(header.ccAddresses)
-        let me = identities.first { identity in to.contains { same($0, identity) } }
+        // If one of my addresses wrote the original, the reply continues from that address (and
+        // goes to the people it was sent to, not to me).
+        let author = addresses(header.fromAddresses).first
+        let me = identities.first { identity in author.map { same($0, identity) } ?? false }
+            ?? identities.first { identity in to.contains { same($0, identity) } }
             ?? identities.first { identity in copied.contains { same($0, identity) } } ?? primary
         var message = try make(kind, original: raw, me: me, signature: signature)
         let others = identities.filter { !same($0, me) }

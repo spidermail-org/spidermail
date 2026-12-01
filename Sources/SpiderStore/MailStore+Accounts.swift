@@ -41,7 +41,7 @@ extension MailStore {
     /// queued sends, drafts and its network ledger entries. Nothing on the server is touched.
     public func deleteAccountData(accountID: String) throws {
         try dbQueue.write { db in
-            for table in ["message", "folder", "pending_change", "outgoing", "draft", "network_event", "snooze", "signature", "agent_action"] {
+            for table in ["message", "folder", "pending_change", "outgoing", "draft", "network_event", "snooze", "signature", "agent_action", "reply_dismissal"] {
                 try db.execute(sql: "DELETE FROM \(table) WHERE accountID = ?", arguments: [accountID])
             }
         }

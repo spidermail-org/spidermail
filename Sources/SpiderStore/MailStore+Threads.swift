@@ -136,6 +136,13 @@ extension MailStore {
         return all.filter { m in m.messageID.map { seen.insert($0).inserted } ?? true }
     }
 
+    /// A conversation as it counts for "who wrote last": without Drafts, Trash and Junk, so an
+    /// unsent draft reply or a deleted message does not look like the latest word.
+    public func threadMessagesForReplyState(accountID: String, threadID: String) throws -> [StoredMessage] {
+        let ignored = Set(try folders(accountID: accountID).filter { ["drafts", "trash", "junk"].contains($0.role ?? "") }.map(\.name))
+        return try threadMessages(accountID: accountID, threadID: threadID).filter { !ignored.contains($0.mailbox) }
+    }
+
     /// The messages of a conversation in one folder (what an action on a conversation row moves).
     public func threadMessages(accountID: String, threadID: String, mailbox: String) throws -> [StoredMessage] {
         try dbQueue.read { db in

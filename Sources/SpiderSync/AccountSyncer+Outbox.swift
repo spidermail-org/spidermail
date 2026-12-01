@@ -114,6 +114,9 @@ extension AccountSyncer {
 
     /// Flag changes are retried this many times on errors before being dropped.
     static let maxFlagAttempts = 3
+    /// A change whose folder cannot be opened (offline, server down) waits and is tried again
+    /// this many times; nothing was sent, so waiting is safe.
+    static let maxSelectAttempts = 20
 
     /// Sends every due change, in order. Flag changes are retried on failure (they are
     /// idempotent); moves are never retried (a failed MOVE may be half done): they are rolled
@@ -124,9 +127,35 @@ extension AccountSyncer {
         var resync: Set<String> = []
         try await exclusive {
             for change in try store.dueChanges(accountID: accountID, now: now) {
+                // Claim it first: if Undo removed it a moment ago, it must not be sent; once
+                // claimed, Undo is refused (the store checks the same flag).
+                guard try store.claimChange(change) else { continue }
                 let uids = change.uids.map { UInt32($0) }
                 do {
-                    _ = try await select(change.mailbox)
+                    _ = try await selectVerified(change.mailbox)
+                } catch is CancellationError {
+                    try? store.releaseChange(change)
+                    throw CancellationError()
+                } catch SyncError.folderRenumbered {
+                    // The reset already dropped this folder's queued changes.
+                    result.rolledBack.append("\(Self.describe(change)) was not applied: the server reorganised \(change.mailbox).")
+                    resync.insert(change.mailbox)
+                    continue
+                } catch {
+                    // Nothing was sent (the folder could not even be opened, e.g. no connection):
+                    // keep the change for the next flush instead of rolling it back.
+                    let giveUp = change.attempts + 1 >= Self.maxSelectAttempts
+                    try store.failChange(change, error: String(describing: error), giveUp: giveUp)
+                    if giveUp {
+                        try store.forgetModSeq(accountID: accountID, name: change.mailbox)
+                        result.rolledBack.append("\(Self.describe(change)) failed: \(error)")
+                        resync.insert(change.mailbox)
+                        continue
+                    }
+                    result.willRetry += 1
+                    break  // the connection is the problem; the rest waits too
+                }
+                do {
                     switch change.kind {
                     case .markSeen: try await session.setFlag(.seen, to: true, uids: uids)
                     case .markUnseen: try await session.setFlag(.seen, to: false, uids: uids)
@@ -140,8 +169,9 @@ extension AccountSyncer {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
-                    // Moves and deletes may be half done after an error: never retried blindly.
-                    let giveUp = change.kind.hidesMessages || change.attempts + 1 >= Self.maxFlagAttempts
+                    // A move may be half done after an error: never retried blindly. Flags and
+                    // permanent deletes name exact UIDs and are safe to repeat.
+                    let giveUp = change.kind == .move || change.attempts + 1 >= Self.maxFlagAttempts
                     try store.failChange(change, error: String(describing: error), giveUp: giveUp)
                     if giveUp {
                         // The server did not change, so CONDSTORE would not report the rolled-back

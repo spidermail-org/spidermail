@@ -61,6 +61,9 @@ public actor AccountSyncer {
     public enum SyncError: Error, Equatable {
         case unknownFolder(String)
         case unknownMessage(uid: Int64)
+        /// The server renumbered the folder (UIDVALIDITY changed): stored UIDs no longer mean
+        /// the same messages. The folder was reset and must be synced again.
+        case folderRenumbered(String)
     }
 
     // MARK: Folders
@@ -68,6 +71,8 @@ public actor AccountSyncer {
     @discardableResult
     public func syncFolderList() async throws -> [StoredFolder] {
         let remote = try await exclusive { try await session.listFolders() }
+        // An empty list is a server hiccup, not "the account has no folders": never wipe local mail for it.
+        guard !remote.isEmpty else { return try store.folders(accountID: accountID) }
         try store.removeFolders(accountID: accountID, notIn: Set(remote.map(\.name)))
         try store.upsertFolders(remote.map {
             StoredFolder(accountID: accountID, name: $0.name, role: $0.role?.rawValue, selectable: $0.selectable)
@@ -84,7 +89,9 @@ public actor AccountSyncer {
     private func syncFolderLocked(_ name: String) async throws -> FolderReport {
         guard var folder = try store.folder(accountID: accountID, name: name) else { throw SyncError.unknownFolder(name) }
         var report = FolderReport(folder: name)
-        report.isInitial = folder.uidValidity == nil
+        // "Never synced" is about the sync checkpoint, not about having rows: server search may
+        // already have stored a few hits (and the UIDVALIDITY) for a folder nobody opened yet.
+        var neverSynced = folder.lastSyncedAt == nil
         let status = try await select(name)
 
         if let known = folder.uidValidity, known != Int64(status.uidValidity) {
@@ -92,8 +99,9 @@ public actor AccountSyncer {
             try store.resetFolder(accountID: accountID, name: name)
             folder = try store.folder(accountID: accountID, name: name) ?? folder
             report.wasReset = true
-            report.isInitial = true
+            neverSynced = true
         }
+        report.isInitial = neverSynced
 
         let local = try store.uids(accountID: accountID, mailbox: name)
         // Messages with a queued flag change keep their local state until the change is sent.
@@ -139,7 +147,7 @@ public actor AccountSyncer {
         let headers: [RemoteHeader]
         if report.check == .unchanged {
             headers = []
-        } else if let high = local.max() {
+        } else if !neverSynced, let high = local.max(), high < Int64(UInt32.max) {
             let from = UInt32(high) + 1
             // uidNext == 0 means the server did not report it; ask for everything above `from`.
             let to = status.uidNext == 0 ? UInt32.max : status.uidNext &- 1
@@ -207,7 +215,8 @@ public actor AccountSyncer {
                     // First contact with a folder we do not sync (e.g. All Mail): remember its
                     // UIDVALIDITY so a later renumbering resets what we store from it.
                     folder.uidValidity = Int64(status.uidValidity)
-                    try store.saveFolder(folder)
+                    // Only this column: the row read before the lock may be stale by now.
+                    try store.setFolderUIDValidity(accountID: accountID, name: folder.name, Int64(status.uidValidity))
                 }
                 let uids = Array(try await session.search(criteria).sorted(by: >).prefix(limit))
                 let known = try store.uids(accountID: accountID, mailbox: folder.name)
@@ -301,7 +310,7 @@ public actor AccountSyncer {
         if let cached = try store.body(messageRowID: rowID) { return cached }
 
         let raw = try await exclusive {
-            _ = try await select(mailbox)
+            _ = try await selectVerified(mailbox)
             return try await session.fetchRawMessage(uid: UInt32(uid))
         }
         let body = try Self.render(raw: raw, messageRowID: rowID, pipeline: pipeline, allowRemoteContent: false)
@@ -368,6 +377,18 @@ public actor AccountSyncer {
             if sessionWaiters.isEmpty { sessionBusy = false } else { sessionWaiters.removeFirst().resume() }
         }
         return try await operation()
+    }
+
+    /// Selects a folder for a command that names stored UIDs. If the server renumbered the folder
+    /// since we stored them, the folder is reset (its queued changes go with it) and this throws:
+    /// acting on the old UIDs would hit different messages.
+    func selectVerified(_ name: String) async throws -> FolderStatus {
+        let status = try await select(name)
+        if let known = try store.folder(accountID: accountID, name: name)?.uidValidity, known != Int64(status.uidValidity) {
+            try store.resetFolder(accountID: accountID, name: name)
+            throw SyncError.folderRenumbered(name)
+        }
+        return status
     }
 
     func select(_ name: String) async throws -> FolderStatus {

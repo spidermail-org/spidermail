@@ -103,10 +103,35 @@ extension MailStore {
     public func cancelPendingMove(id: Int64) throws -> Bool {
         try dbQueue.write { db in
             guard let change = try PendingChange.fetchOne(db, key: id), change.kind.isMove else { return false }
+            // Already on its way to the server: too late to undo locally.
+            if try Bool.fetchOne(db, sql: "SELECT sending FROM pending_change WHERE id = ?", arguments: [id]) == true { return false }
             try db.execute(sql: "UPDATE message SET hiddenByChange = NULL WHERE hiddenByChange = ?", arguments: [id])
             try change.delete(db)
             return true
         }
+    }
+
+    static func registerOutboxClaimMigration(_ m: inout DatabaseMigrator) {
+        m.registerMigration("v16-outbox-sending") { db in
+            // Set just before a change is sent, in the same step that checks it still exists, so
+            // Undo cannot report success for a move that is already going out.
+            try db.alter(table: "pending_change") { t in t.add(column: "sending", .boolean).notNull().defaults(to: false) }
+        }
+    }
+
+    /// Marks a change as being sent. False if it no longer exists (it was undone meanwhile).
+    public func claimChange(_ change: PendingChange) throws -> Bool {
+        guard let id = change.id else { return false }
+        return try dbQueue.write { db in
+            try db.execute(sql: "UPDATE pending_change SET sending = 1 WHERE id = ?", arguments: [id])
+            return db.changesCount > 0
+        }
+    }
+
+    /// The change was not sent after all (nothing reached the server); it can be undone again.
+    public func releaseChange(_ change: PendingChange) throws {
+        guard let id = change.id else { return }
+        try dbQueue.write { db in try db.execute(sql: "UPDATE pending_change SET sending = 0 WHERE id = ?", arguments: [id]) }
     }
 
     public func dueChanges(accountID: String, now: Date = Date()) throws -> [PendingChange] {
@@ -145,7 +170,7 @@ extension MailStore {
                 try db.execute(sql: "UPDATE message SET hiddenByChange = NULL WHERE hiddenByChange = ?", arguments: [id])
                 _ = try change.delete(db)
             } else {
-                try db.execute(sql: "UPDATE pending_change SET attempts = attempts + 1, lastError = ? WHERE id = ?",
+                try db.execute(sql: "UPDATE pending_change SET attempts = attempts + 1, sending = 0, lastError = ? WHERE id = ?",
                                arguments: [error, id])
             }
         }

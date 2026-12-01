@@ -92,7 +92,12 @@ extension AccountSyncer {
         _ = try await syncFolder(Self.snoozedFolderName)  // current UIDs in Snoozed
         let inSnoozed = try store.messages(accountID: accountID, mailbox: Self.snoozedFolderName, limit: 10_000)
         var woken = 0
-        for (destination, records) in Dictionary(grouping: due, by: \.originalMailbox) {
+        let folders = try store.folders(accountID: accountID)
+        let inbox = folders.first { $0.role == FolderRole.inbox.rawValue }?.name ?? "INBOX"
+        for (original, records) in Dictionary(grouping: due, by: \.originalMailbox) {
+            // The folder it came from may have been deleted or renamed since: wake it in the inbox
+            // rather than leave it in Snoozed forever.
+            let destination = folders.contains { $0.name == original && $0.selectable } ? original : inbox
             let wanted = Set(records.map(\.messageID))
             let uids = inSnoozed.filter { $0.messageID.map(wanted.contains) ?? false }.map { UInt32($0.uid) }
             if !uids.isEmpty {
@@ -106,7 +111,7 @@ extension AccountSyncer {
             try store.removeSnoozes(accountID: accountID, messageIDs: Array(wanted))
         }
         _ = try await syncFolder(Self.snoozedFolderName)
-        for destination in Set(due.map(\.originalMailbox)) { _ = try? await syncFolder(destination) }
+        for destination in Set(due.map(\.originalMailbox) + [inbox]) { _ = try? await syncFolder(destination) }
         return woken
     }
 }

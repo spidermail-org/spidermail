@@ -109,6 +109,9 @@ extension MailStore {
                 try existing.update(db)
                 return existing
             }
+            // Saving an existing draft whose row is gone (it was sent or discarded meanwhile)
+            // must not bring it back.
+            if draft.id != nil { return draft }
             var d = draft
             d.updatedAt = Date()
             try d.insert(db)

@@ -69,6 +69,9 @@ public struct OneClickUnsubscriber: Sendable {
         guard url.scheme?.lowercased() == "https", let host = url.host else {
             throw Failed(description: "One-click unsubscribe needs an https address.")
         }
+        // The address comes from the email: it must not make this Mac POST to itself or to a
+        // device on the local network.
+        guard Self.isPublicHost(host) else { throw Failed(description: "This unsubscribe address points at a private network.") }
         ledger?.record(.unsubscribe, host: host, port: url.port ?? 443, encrypted: true, accountID: accountID,
                        detail: "One-click unsubscribe (RFC 8058)")
         var request = URLRequest(url: url)
@@ -84,6 +87,21 @@ public struct OneClickUnsubscriber: Sendable {
     }
 }
 
+extension OneClickUnsubscriber {
+    /// False for localhost, .local/.internal names, IPv6 literals and private or link-local IPv4.
+    static func isPublicHost(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]."))
+        if h.isEmpty || h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") || h.hasSuffix(".internal") || h.contains(":") { return false }
+        let parts = h.split(separator: ".").map { Int($0) }
+        if parts.count == 4, parts.allSatisfy({ $0 != nil }) {
+            let p = parts.map { $0! }
+            if p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254) || (p[0] == 172 && (16...31).contains(p[1])) || (p[0] == 192 && p[1] == 168) || p[0] >= 224 { return false }
+        }
+        if !h.contains(".") { return false }   // a bare name resolves on the local network
+        return true
+    }
+}
+
 /// Follows a redirect only within the same host, so an unsubscribe cannot bounce the request
 /// (and the ledger's promise) to a tracker somewhere else.
 final class SameHostRedirectsOnly: NSObject, URLSessionTaskDelegate, Sendable {
@@ -92,6 +110,9 @@ final class SameHostRedirectsOnly: NSObject, URLSessionTaskDelegate, Sendable {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
-        request.url?.host?.lowercased() == host ? request : nil
+        // Same host, still https, same port: a redirect must not downgrade or change service.
+        guard let url = request.url, url.host?.lowercased() == host, url.scheme?.lowercased() == "https",
+              (url.port ?? 443) == (task.originalRequest?.url?.port ?? 443) else { return nil }
+        return request
     }
 }

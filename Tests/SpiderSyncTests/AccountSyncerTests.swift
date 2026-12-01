@@ -125,7 +125,12 @@ actor FakeIMAPSession: IMAPSession {
     var selectDelay: Duration?
     func setSelectDelay(_ d: Duration?) { selectDelay = d }
 
+    /// Fail the next N selects, like a dropped connection (nothing reaches the server).
+    var failSelects = 0
+    func setSelectFailures(_ n: Int) { failSelects = n }
+
     func select(_ folder: String) async throws -> FolderStatus {
+        if failSelects > 0 { failSelects -= 1; throw InjectedFailure() }
         selected = folder
         if let selectDelay { try await Task.sleep(for: selectDelay) }
         guard let f = folders[folder] else { throw InjectedFailure() }  // like "NO SELECT failed. No such mailbox"

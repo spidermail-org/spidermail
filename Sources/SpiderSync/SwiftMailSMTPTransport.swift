@@ -45,7 +45,9 @@ public struct SwiftMailSMTPTransport: SMTPTransport {
             // Before the mail transaction started: nothing was sent.
             try? await server.disconnect()
             switch error {
-            case .authenticationFailed, .invalidEmailAddress, .messageTooLarge:
+            // sendFailed here is the message itself being refused before submission (a header that
+            // does not validate): trying again cannot help.
+            case .authenticationFailed, .invalidEmailAddress, .messageTooLarge, .sendFailed:
                 throw SendFailure.permanent(error.localizedDescription)
             default:
                 throw SendFailure.retryable(error.localizedDescription)

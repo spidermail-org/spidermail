@@ -118,3 +118,74 @@ import Testing
         #expect(try store.relevantMessages(for: "dinner", accountIDs: []).isEmpty)
     }
 }
+
+/// Regressions for store defects found in the 2026-12-01 review.
+@Suite struct StoreReviewFixTests {
+    let store: MailStore
+    let path: String
+    let key = Data.randomStoreKey()
+
+    init() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-storefix-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        path = dir.appendingPathComponent("mail.sqlite").path
+        store = try MailStore(path: path, key: key)
+        try store.upsertFolders([
+            StoredFolder(accountID: "a", name: "INBOX", role: "inbox"), StoredFolder(accountID: "a", name: "Drafts", role: "drafts"),
+            StoredFolder(accountID: "a", name: "Junk", role: "junk"), StoredFolder(accountID: "a", name: "Sent", role: "sent"),
+        ])
+    }
+
+    func m(_ uid: Int64, _ id: String, from: String, mailbox: String = "INBOX", hoursAgo: Double = 1, replyTo: String? = nil, subject: String = "Can you confirm?") -> StoredMessage {
+        var msg = StoredMessage(accountID: "a", mailbox: mailbox, uid: uid, messageID: id, subject: subject, fromName: "", fromAddress: from,
+                                date: Date(timeIntervalSinceNow: -hoursAgo * 3600), snippet: "Can you confirm?", inReplyTo: replyTo)
+        msg.references = replyTo
+        return msg
+    }
+
+    /// An unsent draft reply (mirrored to the server's Drafts folder) is not "I answered".
+    @Test func aDraftReplyDoesNotCountAsAnswered() throws {
+        try store.upsertThreaded([m(1, "<q@x>", from: "elin@northwind.example", hoursAgo: 5),
+                                  m(1, "<draft@me>", from: "me@spider.test", mailbox: "Drafts", hoursAgo: 1, replyTo: "<q@x>")])
+        #expect(try store.toReplyConversations(inFolders: [("a", "INBOX")], myAddresses: ["me@spider.test"]).count == 1)
+    }
+
+    @Test func suggestionsLeaveOutJunkSenders() throws {
+        try store.upsertThreaded([m(1, "<1@x>", from: "elin@northwind.example"), m(2, "<2@x>", from: "elite-prize@spam.example", mailbox: "Junk")])
+        #expect(try store.addressSuggestions(matching: "eli").map(\.address) == ["elin@northwind.example"])
+    }
+
+    @Test func savingADraftThatWasSentDoesNotBringItBack() throws {
+        let draft = try store.saveDraft(DraftRecord(accountID: "a", payload: Data("one".utf8)))
+        try store.deleteDraft(id: try #require(draft.id))                                   // sent or discarded
+        _ = try store.saveDraft(DraftRecord(id: draft.id, accountID: "a", payload: Data("late autosave".utf8)))
+        #expect(try store.drafts(accountID: "a").isEmpty)
+    }
+
+    @Test func resetDropsQueuedChangesAndDraftCopiesOfTheOldNumbering() throws {
+        try store.upsertThreaded([m(7, "<7@x>", from: "elin@northwind.example")])
+        _ = try store.enqueue(PendingChange(accountID: "a", mailbox: "INBOX", kind: .expunge, uids: [7]))
+        _ = try store.enqueue(PendingChange(accountID: "a", mailbox: "Sent", kind: .flag, uids: [1]))
+        let draft = try store.saveDraft(DraftRecord(accountID: "a", payload: Data(), serverFolder: "INBOX", serverUID: 9))
+        try store.resetFolder(accountID: "a", name: "INBOX")
+        #expect(try store.pendingChanges(accountID: "a").map(\.mailbox) == ["Sent"])       // other folders untouched
+        #expect(try store.draft(id: try #require(draft.id))?.serverUID == nil)
+        #expect(try store.folder(accountID: "a", name: "INBOX")?.lastSyncedAt == nil)
+    }
+
+    /// Two processes share the file: a second connection reads while the first is mid-write.
+    @Test func aSecondConnectionReadsWhileTheFirstWrites() throws {
+        let other = try MailStore(path: path, key: key)
+        try store.upsertThreaded((1...200).map { m(Int64($0), "<\($0)@x>", from: "elin@northwind.example") })
+        #expect(try other.messages(accountID: "a", mailbox: "INBOX", limit: 500).count == 200)
+        _ = try other.enqueue(PendingChange(accountID: "a", mailbox: "INBOX", kind: .flag, uids: [1]))
+        #expect(try store.pendingChanges(accountID: "a").count == 1)
+        #expect(try store.deleteMessages(accountID: "a", mailbox: "INBOX", uids: Set((1...200).map(Int64.init))) == 200)
+    }
+
+    @Test func removingAnAccountRemovesItsDismissals() throws {
+        try store.dismissReply(accountID: "a", threadID: "t", lastMessageRowID: 1)
+        try store.deleteAccountData(accountID: "a")
+        #expect(try store.isReplyDismissed(accountID: "a", threadID: "t", lastMessageRowID: 1) == false)
+    }
+}

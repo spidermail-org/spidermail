@@ -91,6 +91,13 @@ extension AccountSyncer {
         else { return false }
         let message = try OutgoingMessage.decoded(record.payload)
         guard let newUID = try await exclusive({ try await session.appendDraft(message, to: draftsFolder) }) else { return false }
+        // The upload took a while: the draft may have been sent, discarded, moved to another
+        // account or mirrored again meanwhile. Then the copy we just made is nobody's; remove it.
+        guard let current = try store.draft(id: id), current.accountID == accountID,
+              current.serverUID == record.serverUID, current.serverFolder == record.serverFolder else {
+            try store.enqueue(PendingChange(accountID: accountID, mailbox: draftsFolder, kind: .expunge, uids: [Int64(newUID)]))
+            return false
+        }
         if let oldUID = record.serverUID, let oldFolder = record.serverFolder {
             try store.enqueue(PendingChange(accountID: accountID, mailbox: oldFolder, kind: .expunge, uids: [oldUID]))
         }

@@ -44,7 +44,7 @@ extension MailStore {
         let mine = Set(myAddresses.map { $0.lowercased() })
         return try conversations(inFolders: folders, category: .primary).filter { c in
             guard let date = c.latest.date, date >= since, let thread = c.latest.threadID else { return false }
-            guard let last = try threadMessages(accountID: c.latest.accountID, threadID: thread).last,
+            guard let last = try threadMessagesForReplyState(accountID: c.latest.accountID, threadID: thread).last,
                   !mine.contains(last.fromAddress.lowercased()) else { return false }
             if let lastID = last.id, try isReplyDismissed(accountID: last.accountID, threadID: thread, lastMessageRowID: lastID) {
                 return false

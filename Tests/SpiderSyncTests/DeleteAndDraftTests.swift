@@ -43,13 +43,23 @@ import Testing
         }
     }
 
-    @Test func failedDeleteReappearsAndIsNotRetried() async throws {
+    /// A permanent delete names exact UIDs (UID EXPUNGE), so repeating it is safe: a failure is
+    /// retried, and only after several failures does the message come back.
+    @Test func failedDeleteIsRetriedThenReappears() async throws {
         let s = try await setUp()
         await server.setDeleteFailures(1)
         try await s.perform(.deletePermanently, mailbox: "Trash", uids: [1])
-        let r = try await s.flushOutbox()
-        #expect(r.rolledBack.first?.contains("permanently") == true)
-        #expect(try trash() == [1, 2, 3])
+        #expect(try await s.flushOutbox().willRetry == 1)
+        #expect(try trash() == [2, 3])                         // still hidden while it waits
+        #expect(try await s.flushOutbox().sent == 1)           // second try succeeds
+        #expect(await server.subjects(in: "Trash").count == 2)
+
+        await server.setDeleteFailures(10)
+        try await s.perform(.deletePermanently, mailbox: "Trash", uids: [2])
+        var last = OutboxResult()
+        for _ in 1...AccountSyncer.maxFlagAttempts { last = try await s.flushOutbox() }
+        #expect(last.rolledBack.first?.contains("permanently") == true)
+        #expect(try trash() == [2, 3])
         #expect(try store.pendingChanges(accountID: "acct").isEmpty)
     }
 }

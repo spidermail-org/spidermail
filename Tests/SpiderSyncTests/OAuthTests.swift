@@ -39,10 +39,14 @@ import Testing
 
     @Test func redirectParsing() {
         #expect(LoopbackReceiver.parse(request: "GET /?code=abc&state=s1 HTTP/1.1\r\nHost: localhost\r\n\r\n", expectedState: "s1") == .success("abc"))
-        #expect(LoopbackReceiver.parse(request: "GET /?code=abc&state=evil HTTP/1.1\r\n", expectedState: "s1")
-                == .failure(OAuthError("the response did not match this sign-in (state mismatch)")))
-        #expect(LoopbackReceiver.parse(request: "GET /?error=access_denied&error_description=User%20cancelled HTTP/1.1\r\n", expectedState: "s1")
+        // Only a request carrying this sign-in's state can end it, with a code or with an error.
+        // Anything else (another local page poking the port) is ignored and sign-in keeps waiting.
+        let ignored = Result<String, OAuthError>.failure(OAuthError("not a sign-in redirect"))
+        #expect(LoopbackReceiver.parse(request: "GET /?code=abc&state=evil HTTP/1.1\r\n", expectedState: "s1") == ignored)
+        #expect(LoopbackReceiver.parse(request: "GET /?error=access_denied&error_description=User%20cancelled HTTP/1.1\r\n", expectedState: "s1") == ignored)
+        #expect(LoopbackReceiver.parse(request: "GET /?error=access_denied&error_description=User%20cancelled&state=s1 HTTP/1.1\r\n", expectedState: "s1")
                 == .failure(OAuthError("User cancelled")))
+        #expect(LoopbackReceiver.htmlEscaped("<script>alert(1)</script> & \"x\"") == "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;x&quot;")
         #expect(LoopbackReceiver.parse(request: "GET /favicon.ico HTTP/1.1\r\n", expectedState: "s1") == .failure(OAuthError("not a sign-in redirect")))
     }
 
@@ -59,14 +63,25 @@ import Testing
         #expect(String(decoding: page, as: UTF8.self).contains("Signed in"))
     }
 
-    @Test func loopbackReceiverRejectsWrongState() async throws {
+    /// A request with the wrong state (another local page probing the port) must neither yield
+    /// a code nor end the sign-in: the real redirect that follows still completes it.
+    @Test func loopbackReceiverIgnoresWrongState() async throws {
         let receiver = try LoopbackReceiver(expectedState: "s1")
         async let code = receiver.waitForCode(timeout: .seconds(10))
         try await Task.sleep(for: .milliseconds(100))
-        _ = try? await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(receiver.port)/?code=x&state=forged")!)
+        let base = "http://127.0.0.1:\(receiver.port)/"
+        _ = try? await URLSession.shared.data(from: URL(string: base + "?code=forged&state=forged")!)
+        _ = try? await URLSession.shared.data(from: URL(string: base + "?error=access_denied&state=forged")!)
+        _ = try? await URLSession.shared.data(from: URL(string: base + "?code=real&state=s1")!)
+        let received = try await code
+        #expect(received == "real")
+    }
+
+    @Test func loopbackReceiverTimesOutWithoutARedirect() async throws {
+        let receiver = try LoopbackReceiver(expectedState: "s1")
         do {
-            _ = try await code
-            Issue.record("a forged state must not yield a code")
+            _ = try await receiver.waitForCode(timeout: .milliseconds(200))
+            Issue.record("no redirect must not yield a code")
         } catch {
             #expect(error is OAuthError)
         }

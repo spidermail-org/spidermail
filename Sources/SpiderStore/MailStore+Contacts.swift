@@ -58,6 +58,7 @@ extension MailStore {
             for r in try GRDB.Row.fetchAll(db, sql: """
                 SELECT lower(fromAddress) AS address, max(fromName) AS name, count(*) AS n FROM message
                 WHERE category = 'primary' AND (instr(lower(fromAddress), ?) > 0 OR instr(lower(fromName), ?) > 0)
+                  AND mailbox NOT IN (SELECT name FROM folder WHERE folder.accountID = message.accountID AND role IN ('junk', 'trash'))
                 GROUP BY lower(fromAddress) ORDER BY n DESC LIMIT 200
                 """, arguments: [q, q]) {
                 let address: String = r["address"]
@@ -92,8 +93,9 @@ extension MailStore {
         let mine = Set(myAddresses.map { $0.lowercased() })
         let newest = now.addingTimeInterval(-after), oldest = now.addingTimeInterval(-30 * 86_400)
         return try conversations(inFolders: sentFolders).filter { c in
-            guard let thread = c.latest.threadID,
-                  let last = try threadMessages(accountID: c.latest.accountID, threadID: thread).last,
+            // Cheap checks first: the row itself must be yours and in the time window.
+            guard let rowDate = c.latest.date, rowDate >= oldest, let thread = c.latest.threadID,
+                  let last = try threadMessagesForReplyState(accountID: c.latest.accountID, threadID: thread).last,
                   mine.contains(last.fromAddress.lowercased()),
                   let date = last.date, date <= newest, date >= oldest else { return false }
             if let lastID = last.id, try isReplyDismissed(accountID: last.accountID, threadID: thread, lastMessageRowID: lastID) { return false }
