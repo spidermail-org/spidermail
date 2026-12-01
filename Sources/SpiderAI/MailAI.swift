@@ -87,6 +87,59 @@ public struct MailAI: Sendable {
         return (Array(replies.prefix(3)), truncated)
     }
 
+    // MARK: Ask
+
+    public struct Answer: Sendable, Equatable {
+        public var text: String
+        /// Positions (0-based) in the mail given that the answer cites, in order of first mention.
+        public var cited: [Int]
+        public var truncated: Bool
+        public var destination: String
+    }
+
+    /// How much mail a question may carry: less for the small on-device model.
+    public var askLimits: (messages: Int, charactersEach: Int) { provider.isOnDevice ? (6, 700) : (10, 2500) }
+
+    /// Answers a question from the given mail only (found on this Mac beforehand), citing the
+    /// messages it used as [1], [2]. `previous` is the last question and answer, so "and when
+    /// was that?" works.
+    public func ask(_ question: String, mail: [AIMail], previous: (question: String, answer: String)? = nil) async throws -> Answer {
+        let limits = askLimits
+        var truncated = mail.count > limits.messages
+        var characters = 0
+        let parts = mail.prefix(limits.messages).enumerated().map { index, m -> String in
+            var text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.count > limits.charactersEach { text = String(text.prefix(limits.charactersEach)) + "\n[...]"; truncated = true }
+            let date = m.date.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "unknown date"
+            let part = "[\(index + 1)] From: \(m.from)\nDate: \(date)\nSubject: \(m.subject)\n\n\(text)"
+            characters += part.count
+            return part
+        }
+        let system = """
+            You answer the user's question about their own email, using only the numbered emails given. \(Self.guardrail)
+            Answer in the language of the question, in one to four sentences, plain text. After each fact, cite the email it \
+            comes from as [1], [2]. If the emails do not contain the answer, say that you could not find it in the mail on \
+            this Mac; do not guess. Today is \(Date().formatted(date: .complete, time: .omitted)).
+            """
+        var prompt = "<emails>\n" + parts.joined(separator: "\n\n---\n\n") + "\n</emails>\n\n"
+        if let previous { prompt += "Earlier question: \(previous.question)\nEarlier answer: \(previous.answer)\n\n" }
+        prompt += "Question: \(question)"
+        let text = try await provider.respond(AIRequest(
+            system: system, prompt: prompt, maxTokens: 1200,
+            purpose: "Ask: \(parts.count) message\(parts.count == 1 ? "" : "s"), \(characters.formatted()) characters"))
+        let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Answer(text: answer, cited: Self.citations(in: answer, count: parts.count), truncated: truncated, destination: provider.destination)
+    }
+
+    /// The [n] references in an answer that point at a real message, as 0-based positions.
+    static func citations(in text: String, count: Int) -> [Int] {
+        var out: [Int] = []
+        for match in text.matches(of: /\[(\d{1,2})\]/) {
+            if let n = Int(match.1), n >= 1, n <= count, !out.contains(n - 1) { out.append(n - 1) }
+        }
+        return out
+    }
+
     // MARK: Rewrite and translate
 
     public enum Style: String, CaseIterable, Sendable {

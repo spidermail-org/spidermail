@@ -192,6 +192,11 @@ struct SpiderMailApp: App {
             NetworkActivityView().environment(model)
         }
 
+        Window("Ask AI", id: "ask") {
+            AskAIView().environment(model)
+        }
+        .defaultSize(width: 560, height: 640)
+
         Window("Agent Activity", id: "agents") {
             AgentActivityView().environment(model)
         }
@@ -212,6 +217,8 @@ struct NetworkActivityCommand: Commands {
             Button("Network Activity") { openWindow(id: "network") }
                 .keyboardShortcut("n", modifiers: [.option, .command])
             Button("Agent Activity") { openWindow(id: "agents") }
+            Button("Ask AI") { openWindow(id: "ask") }
+                .keyboardShortcut("a", modifiers: [.option, .command])
         }
     }
 }

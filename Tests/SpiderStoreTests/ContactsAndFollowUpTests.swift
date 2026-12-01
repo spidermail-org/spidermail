@@ -81,3 +81,40 @@ import Testing
         #expect(try store.templates().count == 1)
     }
 }
+
+@Suite struct AskRetrievalTests {
+    @Test func keywords() {
+        #expect(MailStore.keywords(in: "When is dinner with Sam?") == ["dinner", "sam"])
+        #expect(MailStore.keywords(in: "How much was the Northwind invoice in November?") == ["northwind", "invoice", "november"])
+        #expect(MailStore.keywords(in: "what is it?").isEmpty)
+    }
+
+    @Test func findsTheMailAQuestionIsAbout() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("spider-ask-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = try MailStore(path: dir.appendingPathComponent("mail.sqlite").path, key: .randomStoreKey())
+        func m(_ account: String, _ uid: Int64, _ subject: String, from: String, name: String, snippet: String = "", mailbox: String = "INBOX", id: String? = nil) -> StoredMessage {
+            StoredMessage(accountID: account, mailbox: mailbox, uid: uid, messageID: id ?? "<\(uid)@\(account)>", subject: subject, fromName: name, fromAddress: from,
+                          date: Date(timeIntervalSince1970: 1_800_000_000 + Double(uid)), snippet: snippet)
+        }
+        try store.upsertThreaded([
+            m("a", 1, "Dinner on Saturday?", from: "sam@friends.example", name: "Sam Patel", snippet: "Saturday at 7pm at the new Thai place?"),
+            m("a", 2, "Invoice November", from: "billing@northwind.example", name: "Northwind"),
+            m("a", 3, "Standup notes", from: "leo@work.example", name: "Leo Brooks"),
+            m("a", 4, "Dinner on Saturday?", from: "sam@friends.example", name: "Sam Patel", mailbox: "All Mail", id: "<1@a>"),   // same mail, second folder
+            m("b", 1, "Dinner with the team", from: "x@other.example", name: "Other"),
+        ])
+        // A body-only match: the word is nowhere in the header.
+        let standup = try #require(try store.message(accountID: "a", mailbox: "INBOX", uid: 3)?.id)
+        try store.saveBody(StoredBody(messageRowID: standup, raw: Data(), text: "x", html: nil, trackersRemoved: 0, remoteBlocked: 0,
+                                      attachmentNames: [], searchText: "We moved the offsite to Lisbon in March."))
+
+        let dinner = try store.relevantMessages(for: "When is dinner with Sam?", accountIDs: ["a"])
+        #expect(dinner.first?.subject == "Dinner on Saturday?")
+        #expect(dinner.count == 1)                                   // the duplicate counted once; nothing else matches; account b left out
+        #expect(try store.relevantMessages(for: "Where is the offsite?", accountIDs: ["a"]).map(\.subject) == ["Standup notes"])
+        #expect(try store.relevantMessages(for: "dinner", accountIDs: ["a", "b"]).count == 2)
+        #expect(try store.relevantMessages(for: "what is it?", accountIDs: ["a"]).isEmpty)
+        #expect(try store.relevantMessages(for: "dinner", accountIDs: []).isEmpty)
+    }
+}

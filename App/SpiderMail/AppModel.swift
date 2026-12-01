@@ -1077,6 +1077,75 @@ final class AppModel {
         }
     }
 
+    // MARK: Ask AI (questions about your mail)
+
+    struct AskTurn: Identifiable, Equatable {
+        let id = UUID()
+        var question: String
+        var answer: String?
+        var error: String?
+        /// The messages the answer cites, in order ([1], [2], ...).
+        var sources: [StoredMessage] = []
+        /// How many messages were given to the AI, and where it ran.
+        var sent = 0
+        var destination = ""
+        var onDevice = false
+        var truncated = false
+    }
+    private(set) var askTurns: [AskTurn] = []
+    private(set) var askBusy = false
+
+    func clearAsk() { askTurns = [] }
+
+    private func updateAskTurn(_ index: Int, _ update: (inout AskTurn) -> Void) {
+        if askTurns.indices.contains(index) { update(&askTurns[index]) }
+    }
+
+    /// Finds the mail the question is about on this Mac, then asks the AI you chose to answer from
+    /// those messages only. Sign-in codes and password resets are never included.
+    func ask(_ question: String, accountID: String?) {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !askBusy, let store else { return }
+        let previous = askTurns.last.flatMap { t in t.answer.map { (question: t.question, answer: $0) } }
+        askTurns.append(AskTurn(question: q))
+        let index = askTurns.count - 1
+        askBusy = true
+        let scope = accountID.map { [$0] } ?? accounts.map(\.id)
+        Task { [weak self] in
+            guard let self else { return }
+            defer { self.askBusy = false }
+            let finish: @MainActor ((inout AskTurn) -> Void) -> Void = { update in self.updateAskTurn(index, update) }
+            do {
+                let ai = try await self.makeAI()
+                // Follow-up questions ("and where is it?") search with the earlier question's words too.
+                let found = try store.relevantMessages(for: previous.map { $0.question + " " + q } ?? q, accountIDs: scope, limit: 20)
+                    .filter { !SignInMail.isSensitive(subject: $0.subject, snippet: $0.snippet) }
+                guard !found.isEmpty else {
+                    finish { $0.answer = "Nothing in the mail on this Mac matches that. Try other words, or search for older mail first so it is downloaded." }
+                    return
+                }
+                let picked = Array(found.prefix(ai.askLimits.messages))
+                let mail = picked.map { m -> AIMail in
+                    let body = m.id.flatMap { try? store.body(messageRowID: $0) }
+                    let full = body.flatMap { $0.text ?? $0.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } } ?? m.snippet
+                    return AIMail(from: m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>", date: m.date,
+                                  subject: m.subject, text: QuotedText.split(full).body)
+                }
+                let answer = try await ai.ask(q, mail: mail, previous: previous)
+                finish {
+                    $0.answer = answer.text
+                    $0.sources = answer.cited.map { picked[$0] }
+                    $0.sent = picked.count
+                    $0.destination = answer.destination
+                    $0.onDevice = ai.isOnDevice
+                    $0.truncated = answer.truncated
+                }
+            } catch {
+                finish { $0.error = (error as? AIError)?.description ?? "\(error)" }
+            }
+        }
+    }
+
     /// Three short replies to the selected conversation, for the reply bar.
     func suggestReplies() async -> [String] {
         let thread = aiThread

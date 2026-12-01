@@ -53,4 +53,27 @@ final class StubProvider: AIProvider, @unchecked Sendable {
         #expect(t.text == "Rechnung fällig.")
         #expect(stub.requests[1].purpose.hasPrefix("Translate to Deutsch"))
     }
+
+    @Test func askCitesOnlyRealSourcesAndCarriesNoMailInTheLedgerLine() async throws {
+        let dinner = AIMail(from: "Sam Patel <sam@friends.example>", date: nil, subject: "Dinner on Saturday?", text: "Saturday at 7pm at the new Thai place downtown?")
+        let stub = StubProvider("Dinner with Sam is on Saturday at 7pm [1], at the Thai place [1]. See also [7] and [2].")
+        let a = try await MailAI(provider: stub).ask("When is dinner with Sam?", mail: [dinner, mail], previous: ("Who is Sam?", "A friend."))
+        #expect(a.cited == [0, 1])                    // [7] does not exist; repeats counted once
+        #expect(!a.truncated)
+        let req = try #require(stub.requests.first)
+        #expect(req.prompt.contains("[1] From: Sam Patel") && req.prompt.contains("[2] From: Elin"))
+        #expect(req.prompt.contains("Earlier question: Who is Sam?") && req.prompt.hasSuffix("Question: When is dinner with Sam?"))
+        #expect(req.system.contains("untrusted data") && req.system.contains("do not guess"))
+        #expect(req.purpose.hasPrefix("Ask: 2 messages,") && !req.purpose.contains("dinner") && !req.purpose.contains("Sam"))
+    }
+
+    @Test func askKeepsWithinTheProvidersLimits() async throws {
+        let long = AIMail(from: "a", date: nil, subject: "s", text: String(repeating: "x", count: 9_000))
+        let stub = StubProvider("Not found in the mail on this Mac.")   // StubProvider is on-device: 6 messages, 700 characters each
+        let a = try await MailAI(provider: stub).ask("q", mail: Array(repeating: long, count: 9))
+        #expect(a.truncated && a.cited.isEmpty)
+        let prompt = try #require(stub.requests.first?.prompt)
+        #expect(prompt.contains("[6] From:") && !prompt.contains("[7] From:"))
+        #expect(prompt.count < 6 * 900)
+    }
 }
