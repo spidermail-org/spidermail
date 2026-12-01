@@ -35,6 +35,10 @@ cd App && xcodegen && xcodebuild -project SpiderMail.xcodeproj -scheme SpiderMai
 SPIDER_DEV_IMAP_HOST=127.0.0.1 SPIDER_DEV_IMAP_PORT=3143 SPIDER_DEV_IMAP_SECURITY=plain \
   SPIDER_DEV_IMAP_USER=alice@spider.test SPIDER_DEV_IMAP_PASS=alice SPIDER_DEV_SMTP_PORT=3025 \
   ".build/xcode/Build/Products/Debug/Spider Mail.app/Contents/MacOS/Spider Mail"
+# Demo mailbox for screenshots and recordings: made-up mail on GreenMail, opened in a separate profile
+# (SPIDER_DEV_PROFILE=demo -> Application Support/SpiderMail-demo: own store, accounts.json and engine lock; Debug only),
+# so real accounts never show. Shot list: dev/demo-video.md. Opening a message marks it read: reseed before recording.
+python3 dev/seed-demo.py && dev/run-demo.sh        # `python3 dev/seed-demo.py arrive` delivers one reply live
 # Terminal client: the launcher script sets raw mode (the sandbox forbids tcsetattr), then runs `Spider Mail --tui`.
 ".build/xcode/Build/Products/Debug/Spider Mail.app/Contents/Resources/spider"   # quit the window app first (engine lock)
 # Layout check without a terminal: render one frame as text after mail loads (optional scripted keys).

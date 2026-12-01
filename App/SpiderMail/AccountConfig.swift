@@ -40,7 +40,16 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
 enum AppPaths {
     static var directory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("SpiderMail", isDirectory: true)
+        var name = "SpiderMail"
+        #if DEBUG
+        // SPIDER_DEV_PROFILE=demo keeps a second, separate set of files (accounts, store, engine lock),
+        // so a recording or a test run shows only its own test accounts, never the real ones.
+        if let profile = ProcessInfo.processInfo.environment["SPIDER_DEV_PROFILE"],
+           !profile.isEmpty, profile.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) {
+            name += "-" + profile
+        }
+        #endif
+        let dir = base.appendingPathComponent(name, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
