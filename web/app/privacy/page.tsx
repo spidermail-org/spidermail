@@ -19,6 +19,16 @@ export const metadata: Metadata = {
 */
 const UPDATED = "1 December 2026";
 
+/*
+  The contact line as raw HTML, only so it can carry Cloudflare's email_off comments: without them
+  Cloudflare's email obfuscation rewrites the address and injects a script into the page, and this
+  site promises to load none. React cannot emit comments, hence the string. The address is escaped.
+*/
+function contactLine(email: string): string {
+  const safe = email.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `Questions: <!--email_off--><a href="mailto:${safe}" class="text-accent hover:underline">${safe}</a><!--/email_off-->`;
+}
+
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section id={id} className="mt-12">
@@ -239,9 +249,7 @@ export default function PrivacyPolicy() {
             )}
           </p>
           {CONTACT_EMAIL && (
-            <p>
-              Questions: <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent hover:underline">{CONTACT_EMAIL}</a>
-            </p>
+            <p dangerouslySetInnerHTML={{ __html: contactLine(CONTACT_EMAIL) }} />
           )}
         </Section>
 
