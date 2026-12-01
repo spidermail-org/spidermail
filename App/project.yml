@@ -42,10 +42,15 @@ targets:
         # Microsoft app registration (client) ID: a public identifier, not a secret.
         # Empty = "Sign in with Microsoft" is disabled. Register at entra.microsoft.com.
         SPIDER_MICROSOFT_CLIENT_ID: ""
+        # Google OAuth client of type "Desktop app" (console.cloud.google.com > Google Auth Platform >
+        # Clients). Set both in Signing.xcconfig, never here. Empty = "Sign in with Google" is disabled.
+        # (Not defaulted here: a target setting would override the value from Signing.xcconfig.)
     info:
       path: SpiderMail/Info.plist
       properties:
         SpiderMicrosoftClientID: $(SPIDER_MICROSOFT_CLIENT_ID)
+        SpiderGoogleClientID: $(SPIDER_GOOGLE_CLIENT_ID)
+        SpiderGoogleClientSecret: $(SPIDER_GOOGLE_CLIENT_SECRET)
         # Lets macOS offer Spider Mail as the default mail app (mailto: links).
         CFBundleURLTypes:
           - CFBundleURLName: Email address

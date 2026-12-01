@@ -11,6 +11,40 @@ public struct OAuthProvider: Sendable, Equatable {
     public var authorizeURL: URL
     public var tokenURL: URL
     public var scopes: [String]
+    /// Google gives desktop clients a "secret" that its own docs say is not confidential
+    /// ("Desktop apps are public clients and cannot keep secrets"). Sent with token requests when
+    /// set; PKCE is what protects the flow.
+    public var clientSecret: String? = nil
+    /// Extra query items for the sign-in page.
+    public var authorizeExtras: [String: String] = [:]
+    /// Microsoft wants the scopes repeated on token requests; Google lists no such parameter.
+    public var scopeOnTokenRequests = true
+    /// The redirect the provider accepts for a local receiver on `port`.
+    public var loopbackRedirect: @Sendable (UInt16) -> String = { "http://localhost:\($0)/" }
+
+    public static func == (a: OAuthProvider, b: OAuthProvider) -> Bool {
+        a.name == b.name && a.clientID == b.clientID && a.authorizeURL == b.authorizeURL && a.tokenURL == b.tokenURL
+            && a.scopes == b.scopes && a.clientSecret == b.clientSecret
+    }
+
+    /// Gmail and Google Workspace. Endpoints, loopback form, PKCE and the mail scope are from
+    /// Google's "OAuth 2.0 for iOS & Desktop Apps" and "OAuth 2.0 Mechanism" (IMAP) pages, read
+    /// 2026-12-01: redirect `http://127.0.0.1:port` with no path; `prompt=consent` so a refresh
+    /// token is issued every time. While the Google Cloud project is in "Testing", refresh tokens
+    /// expire after 7 days and only listed test users can sign in.
+    public static func google(clientID: String, clientSecret: String?) -> OAuthProvider {
+        OAuthProvider(
+            name: "Google",
+            clientID: clientID,
+            authorizeURL: URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!,
+            tokenURL: URL(string: "https://oauth2.googleapis.com/token")!,
+            scopes: ["https://mail.google.com/"],
+            clientSecret: clientSecret,
+            authorizeExtras: ["access_type": "offline", "prompt": "consent"],
+            scopeOnTokenRequests: false,
+            loopbackRedirect: { "http://127.0.0.1:\($0)" }
+        )
+    }
 
     /// Microsoft personal (Outlook.com) and work/school (Microsoft 365) accounts: tenant `common`.
     public static func microsoft(clientID: String) -> OAuthProvider {
@@ -39,6 +73,7 @@ public struct OAuthProvider: Sendable, Equatable {
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
         ] + (loginHint.map { [URLQueryItem(name: "login_hint", value: $0)] } ?? [])
+          + authorizeExtras.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         return c.url!
     }
 }
@@ -101,20 +136,27 @@ public struct OAuthClient: Sendable {
     }
 
     public func exchange(code: String, verifier: String, redirectURI: String, now: Date = Date()) async throws -> OAuthTokens {
-        try await tokenRequest([
-            "grant_type": "authorization_code", "code": code, "redirect_uri": redirectURI,
-            "code_verifier": verifier, "client_id": provider.clientID, "scope": provider.scopes.joined(separator: " "),
-        ], detail: "\(provider.name) sign-in: exchange code for tokens", now: now)
+        try await tokenRequest(withClient([
+            "grant_type": "authorization_code", "code": code, "redirect_uri": redirectURI, "code_verifier": verifier,
+        ]), detail: "\(provider.name) sign-in: exchange code for tokens", now: now)
     }
 
     /// The response may carry a new refresh token; callers must store the returned value.
     public func refresh(_ refreshToken: String, now: Date = Date()) async throws -> OAuthTokens {
-        var tokens = try await tokenRequest([
+        var tokens = try await tokenRequest(withClient([
             "grant_type": "refresh_token", "refresh_token": refreshToken,
-            "client_id": provider.clientID, "scope": provider.scopes.joined(separator: " "),
-        ], detail: "\(provider.name) sign-in: refresh access token", now: now)
+        ]), detail: "\(provider.name) sign-in: refresh access token", now: now)
         if tokens.refreshToken == nil { tokens.refreshToken = refreshToken }
         return tokens
+    }
+
+    /// Adds what identifies the client: its ID, the scopes where the provider wants them, the secret if it has one.
+    func withClient(_ form: [String: String]) -> [String: String] {
+        var form = form
+        form["client_id"] = provider.clientID
+        if provider.scopeOnTokenRequests { form["scope"] = provider.scopes.joined(separator: " ") }
+        if let secret = provider.clientSecret, !secret.isEmpty { form["client_secret"] = secret }
+        return form
     }
 
     func tokenRequest(_ form: [String: String], detail: String, now: Date) async throws -> OAuthTokens {

@@ -14,8 +14,9 @@ struct AccountConfig: Codable, Equatable, Identifiable, Sendable {
     /// How this account signs in. nil (accounts saved before OAuth existed) means password.
     var auth: AuthKind?
 
-    enum AuthKind: String, Codable, Sendable { case password, microsoft }
+    enum AuthKind: String, Codable, Sendable { case password, microsoft, google }
     var usesMicrosoft: Bool { auth == .microsoft }
+    var usesOAuth: Bool { auth == .microsoft || auth == .google }
 
     /// Other addresses this account can send from (aliases, a second address on your domain).
     /// Your provider must already accept them as senders for this account.
@@ -79,6 +80,26 @@ enum ProviderPresets {
     static var microsoftClientID: String? {
         let id = (Bundle.main.object(forInfoDictionaryKey: "SpiderMicrosoftClientID") as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
         return id.isEmpty || id.hasPrefix("$(") ? nil : id
+    }
+
+    /// The Google OAuth client (type "Desktop app") from the build settings SPIDER_GOOGLE_CLIENT_ID
+    /// and SPIDER_GOOGLE_CLIENT_SECRET (set in the gitignored Signing.xcconfig). nil = no Google sign-in.
+    static var google: OAuthProvider? {
+        func setting(_ key: String) -> String? {
+            let v = (Bundle.main.object(forInfoDictionaryKey: key) as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+            return v.isEmpty || v.hasPrefix("$(") ? nil : v
+        }
+        guard let id = setting("SpiderGoogleClientID") else { return nil }
+        return .google(clientID: id, clientSecret: setting("SpiderGoogleClientSecret"))
+    }
+
+    /// The provider an OAuth account signs in with, when this build is set up for it.
+    static func oauthProvider(for kind: AccountConfig.AuthKind?) -> OAuthProvider? {
+        switch kind {
+        case .microsoft: microsoftClientID.map { .microsoft(clientID: $0) }
+        case .google: google
+        default: nil
+        }
     }
 
     static func smtp(for email: String) -> ServerEndpoint? {

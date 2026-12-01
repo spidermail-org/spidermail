@@ -18,6 +18,19 @@ struct AddAccountView: View {
         Form {
             Section {
                 Button {
+                    Task { await signInWithGoogle() }
+                } label: {
+                    Label("Sign in with Google (Gmail, Google Workspace)", systemImage: "person.badge.key")
+                }
+                .disabled(working || !model.googleSignInAvailable || !email.contains("@"))
+            } footer: {
+                Text(model.googleSignInAvailable
+                     ? "Type your address below first. Your browser opens Google's own sign-in page; spider-mail never sees your Google password. No app password needed."
+                     : "Google sign-in needs a Google client ID in this build (SPIDER_GOOGLE_CLIENT_ID). Gmail works with an app password below.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Button {
                     Task { await signInWithMicrosoft() }
                 } label: {
                     Label("Sign in with Microsoft (Outlook.com, Microsoft 365)", systemImage: "person.badge.key")
@@ -74,6 +87,17 @@ struct AddAccountView: View {
                 Button(working ? "Signing in..." : "Sign In") { Task { await signIn() } }
                     .disabled(working || email.isEmpty || password.isEmpty || host.isEmpty || Int(port) == nil)
             }
+        }
+    }
+
+    func signInWithGoogle() async {
+        working = true
+        defer { working = false }
+        error = nil
+        do {
+            try await model.signInWithGoogle(email: email.trimmingCharacters(in: .whitespaces))
+        } catch {
+            self.error = "Google sign-in failed: \(error)"
         }
     }
 

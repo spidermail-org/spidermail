@@ -166,3 +166,26 @@ final class OAuthStubProtocol: URLProtocol, @unchecked Sendable {
     }
     override func stopLoading() {}
 }
+
+@Suite struct GoogleOAuthTests {
+    let provider = OAuthProvider.google(clientID: "id-1.apps.googleusercontent.com", clientSecret: "not-a-real-secret")
+
+    @Test func signInPageRequest() throws {
+        let redirect = provider.loopbackRedirect(51234)
+        #expect(redirect == "http://127.0.0.1:51234")   // Google's loopback form: the address, no path
+        let url = provider.authorizationURL(redirectURI: redirect, state: "s1", codeChallenge: "ch", loginHint: "a@gmail.com")
+        let items = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        #expect(url.host == "accounts.google.com" && url.path == "/o/oauth2/v2/auth")
+        #expect(items["scope"] == "https://mail.google.com/" && items["code_challenge_method"] == "S256")
+        #expect(items["access_type"] == "offline" && items["prompt"] == "consent" && items["state"] == "s1")
+        #expect(items["client_secret"] == nil)   // never in a URL the browser sees
+    }
+
+    @Test func tokenRequestsCarryTheClientButNoScope() {
+        let form = OAuthClient(provider: provider, ledger: nil).withClient(["grant_type": "refresh_token", "refresh_token": "r"])
+        #expect(form["client_id"] == "id-1.apps.googleusercontent.com" && form["client_secret"] == "not-a-real-secret")
+        #expect(form["scope"] == nil)
+        let microsoft = OAuthClient(provider: .microsoft(clientID: "m"), ledger: nil).withClient([:])
+        #expect(microsoft["scope"]?.contains("IMAP.AccessAsUser.All") == true && microsoft["client_secret"] == nil)
+    }
+}

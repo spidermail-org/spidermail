@@ -231,12 +231,12 @@ final class AppModel {
     /// The password, or OAuth tokens wrapped in a provider that refreshes them and writes each
     /// rotated refresh token back to the Keychain.
     private func storedCredential(for config: AccountConfig) async throws -> MailCredential? {
-        if config.usesMicrosoft {
+        if config.usesOAuth {
             guard let data = try await Keychain.readAsync(service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount),
                   let tokens = try? JSONDecoder().decode(OAuthTokens.self, from: data),
-                  let clientID = ProviderPresets.microsoftClientID
+                  let provider = ProviderPresets.oauthProvider(for: config.auth)
             else { return nil }
-            return .oauth(tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount))
+            return .oauth(tokenProvider(tokens, provider: provider, keychainAccount: config.passwordKeychainAccount))
         }
         guard let pw = try await Keychain.readAsync(service: AccountConfig.passwordService, account: config.passwordKeychainAccount),
               let password = String(data: pw, encoding: .utf8)
@@ -244,10 +244,10 @@ final class AppModel {
         return .password(password)
     }
 
-    private func tokenProvider(_ tokens: OAuthTokens, clientID: String, keychainAccount: String) -> AccessTokenProvider {
+    private func tokenProvider(_ tokens: OAuthTokens, provider: OAuthProvider, keychainAccount: String) -> AccessTokenProvider {
         AccessTokenProvider(
             tokens: tokens,
-            client: OAuthClient(provider: .microsoft(clientID: clientID), ledger: ledger),
+            client: OAuthClient(provider: provider, ledger: ledger),
             onRefresh: { fresh in
                 if let data = try? JSONEncoder().encode(fresh) {
                     try? Keychain.write(data, service: AccountConfig.oauthTokensService, account: keychainAccount)
@@ -268,6 +268,7 @@ final class AppModel {
     }
 
     var microsoftSignInAvailable: Bool { ProviderPresets.microsoftClientID != nil }
+    var googleSignInAvailable: Bool { ProviderPresets.google != nil }
 
     /// Microsoft sign-in: system browser + local redirect receiver + PKCE, then XOAUTH2 for IMAP
     /// and SMTP. The login is verified before anything is saved.
@@ -275,25 +276,40 @@ final class AppModel {
         guard let clientID = ProviderPresets.microsoftClientID else {
             throw OAuthError("Microsoft sign-in is not set up in this build (no app registration ID).")
         }
+        let servers = ProviderPresets.microsoft(for: email)
+        try await signIn(with: .microsoft(clientID: clientID), kind: .microsoft, email: email, imap: servers.imap, smtp: servers.smtp)
+    }
+
+    /// Google sign-in for Gmail and Google Workspace: the same flow, with Google's endpoints.
+    func signInWithGoogle(email: String) async throws {
+        guard let provider = ProviderPresets.google else {
+            throw OAuthError("Google sign-in is not set up in this build (no Google client ID).")
+        }
+        // Workspace addresses on their own domain use Gmail's servers too.
+        try await signIn(with: provider, kind: .google, email: email,
+                         imap: ServerEndpoint(host: "imap.gmail.com", port: 993, security: .implicitTLS),
+                         smtp: ServerEndpoint(host: "smtp.gmail.com", port: 465, security: .implicitTLS))
+    }
+
+    private func signIn(with provider: OAuthProvider, kind: AccountConfig.AuthKind, email: String,
+                        imap: ServerEndpoint, smtp: ServerEndpoint) async throws {
         try await prepareStore()
-        let provider = OAuthProvider.microsoft(clientID: clientID)
         let pkce = PKCE()
         let state = PKCE.randomVerifier()
         let receiver = try LoopbackReceiver(expectedState: state)
         defer { receiver.stop() }
-        status = "Waiting for Microsoft sign-in in your browser..."
-        BrowserHandoff.open(provider.authorizationURL(redirectURI: receiver.redirectURI, state: state,
+        let redirect = provider.loopbackRedirect(receiver.port)
+        status = "Waiting for \(provider.name) sign-in in your browser..."
+        BrowserHandoff.open(provider.authorizationURL(redirectURI: redirect, state: state,
                                                       codeChallenge: pkce.challenge, loginHint: email),
-                            reason: "Microsoft sign-in page")
+                            reason: "\(provider.name) sign-in page")
         let code = try await receiver.waitForCode()
         status = "Finishing sign-in..."
         let tokens = try await OAuthClient(provider: provider, ledger: ledger)
-            .exchange(code: code, verifier: pkce.verifier, redirectURI: receiver.redirectURI)
+            .exchange(code: code, verifier: pkce.verifier, redirectURI: redirect)
 
-        let servers = ProviderPresets.microsoft(for: email)
-        let config = AccountConfig(email: email, displayName: email, imap: servers.imap, smtp: servers.smtp,
-                                   username: email, auth: .microsoft)
-        let tokenSource = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
+        let config = AccountConfig(email: email, displayName: email, imap: imap, smtp: smtp, username: email, auth: kind)
+        let tokenSource = tokenProvider(tokens, provider: provider, keychainAccount: config.passwordKeychainAccount)
         let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(tokenSource),
                                                                  ledger: ledger, accountID: config.id)
         await probe.disconnect()
