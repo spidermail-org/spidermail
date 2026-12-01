@@ -14,7 +14,7 @@ public enum MailtoLink {
             switch item.name.lowercased() {
             case "to": to += (to.isEmpty ? "" : ",") + value
             case "cc": message.cc += MailAddress.parseList(value)
-            case "bcc": message.bcc += MailAddress.parseList(value)
+            // No "bcc": a link must not add a recipient the To and Cc lines do not show.
             case "subject": message.subject = String(value.prefix(998)).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
             case "body": body = value.replacingOccurrences(of: "\r\n", with: "\n")
             default: break  // other headers in a link are ignored: a web page must not set them

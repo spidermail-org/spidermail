@@ -41,6 +41,13 @@ enum AttachmentFiles {
         try attachment.data.write(to: url, options: .atomic)
     }
 
+    /// Removes one written copy with its folder (when its preview closes).
+    static func remove(_ url: URL) {
+        let folder = url.deletingLastPathComponent().standardizedFileURL
+        guard folder.path.hasPrefix(directory.standardizedFileURL.path + "/") else { return }
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     static func removeAll() {
         try? FileManager.default.removeItem(at: directory)
     }

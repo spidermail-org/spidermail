@@ -28,3 +28,14 @@ import Testing
         #expect(SignInMail.code(subject: "Discount code", text: "Save 20% today, order #88213 shipped.") == nil)
     }
 }
+
+@Suite struct SignInMailBodyTests {
+    @Test func theTextDecidesWhenTheSubjectSaysNothing() {
+        #expect(SignInMail.isSensitive(subject: "Hello from Northwind", body: "Hi Dana,\n\nClick the button to sign in to your account. This link expires in 15 minutes."))
+        #expect(SignInMail.isSensitive(subject: "Action needed", body: "We received a request to reset your password. If this was you, follow the link."))
+        #expect(SignInMail.isSensitive(subject: "Northwind", body: "Your code is 482913."))
+        #expect(SignInMail.isSensitive(subject: "Welcome", snippet: "Use this magic link to continue"))
+        #expect(!SignInMail.isSensitive(subject: "Saturday ride", body: "Meet at 0900 at the bridge. Bring 20 EUR for lunch, the route is 62 km."))
+        #expect(!SignInMail.isSensitive(subject: "Invoice November", body: "Invoice 4411 for 1,200 EUR is due on 15 December 2026."))
+    }
+}

@@ -14,21 +14,85 @@ import Foundation
 public enum SenderVerification {
     public static func isAuthenticated(rawMessage: Data, fromAddress: String) -> Bool {
         guard let domain = fromAddress.split(separator: "@").last.map({ $0.lowercased() }), !domain.isEmpty,
-              let result = topmostAuthenticationResults(rawMessage)?.lowercased()
+              let header = topmostAuthenticationResults(rawMessage)
         else { return false }
-        // DMARC pass for the From domain covers alignment by definition.
-        if result.contains("dmarc=pass") {
-            if let from = value(of: "header.from", in: result) { return aligned(from, domain) }
+        let results = parse(header)
+        // DMARC pass, stated for the From domain.
+        if results.contains(where: { $0.method == "dmarc" && $0.result == "pass" && $0.properties["header.from"].map { aligned($0, domain) } == true }) {
             return true
         }
         // Without a DMARC verdict: a passing DKIM signature from the From domain (or its parent).
-        for clause in result.components(separatedBy: ";") where clause.contains("dkim=pass") {
-            if let d = value(of: "header.d", in: clause) ?? value(of: "header.i", in: clause).map({ String($0.split(separator: "@").last ?? "") }),
-               aligned(d, domain) {
-                return true
+        guard !results.contains(where: { $0.method == "dmarc" }) else { return false }
+        return results.contains { r in
+            guard r.method == "dkim", r.result == "pass" else { return false }
+            let signer = r.properties["header.d"] ?? r.properties["header.i"].map { String($0.split(separator: "@").last ?? "") }
+            return signer.map { aligned($0, domain) } == true
+        }
+    }
+
+    struct MethodResult: Equatable {
+        var method: String
+        var result: String
+        var properties: [String: String]
+    }
+
+    /// Reads the header the way RFC 8601 defines it: `authserv-id; method=result prop=value ...; ...`,
+    /// with comments dropped and quoted strings kept whole. Searching the text for "dmarc=pass"
+    /// is not enough: a sender controls text that providers echo into this header (the envelope
+    /// address, comments), and could plant the words there.
+    static func parse(_ header: String) -> [MethodResult] {
+        var sections: [[String]] = [[]]
+        var token = ""
+        var depth = 0
+        var quoted = false
+        var escaped = false
+        func endToken() {
+            if !token.isEmpty { sections[sections.count - 1].append(token); token = "" }
+        }
+        for c in header {
+            if escaped { escaped = false; if depth == 0 { token.append(c) }; continue }
+            if c == "\\", quoted || depth > 0 { escaped = true; continue }
+            if depth > 0 {
+                if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }
+                continue
+            }
+            if quoted {
+                if c == "\"" { quoted = false } else { token.append(c) }
+                continue
+            }
+            switch c {
+            case "\"": quoted = true
+            case "(": endToken(); depth = 1
+            case ";": endToken(); sections.append([])
+            case " ", "\t", "\r", "\n": endToken()
+            case "=": endToken(); sections[sections.count - 1].append("=")
+            default: token.append(c)
             }
         }
-        return false
+        endToken()
+        // An unclosed comment or quote: the rest was swallowed above, which is the safe reading.
+        var out: [MethodResult] = []
+        for tokens in sections.dropFirst() {  // the first section is the authserv-id
+            // Rebuild "key = value" triples; anything else is not part of the grammar.
+            var pairs: [(String, String)] = []
+            var i = 0
+            while i + 2 < tokens.count {
+                if tokens[i + 1] == "=", tokens[i] != "=", tokens[i + 2] != "=" {
+                    pairs.append((tokens[i].lowercased(), tokens[i + 2].lowercased()))
+                    i += 3
+                } else {
+                    i += 1
+                }
+            }
+            guard let first = pairs.first, tokens.count >= 3, tokens[0].lowercased() == first.0, tokens[1] == "=" else { continue }
+            var properties: [String: String] = [:]
+            for (key, value) in pairs.dropFirst() where properties[key] == nil {
+                properties[key] = value.trimmingCharacters(in: CharacterSet(charactersIn: "<>@"))
+            }
+            // "dkim/1" style versions are part of the method name.
+            out.append(MethodResult(method: String(first.0.split(separator: "/").first ?? ""), result: first.1, properties: properties))
+        }
+        return out
     }
 
     /// The first Authentication-Results header of the top-level header block, unfolded.
@@ -48,13 +112,6 @@ public enum SenderVerification {
         }
         return lines.first { $0.lowercased().hasPrefix("authentication-results:") }
             .map { String($0.dropFirst("authentication-results:".count)) }
-    }
-
-    static func value(of key: String, in text: String) -> String? {
-        guard let range = text.range(of: key + "=") else { return nil }
-        let rest = text[range.upperBound...]
-        let value = rest.prefix { !$0.isWhitespace && $0 != ";" && $0 != ")" }
-        return value.isEmpty ? nil : String(value).trimmingCharacters(in: CharacterSet(charactersIn: "\"<>@"))
     }
 
     /// Relaxed alignment (RFC 7489): same domain, or one is a subdomain of the other.

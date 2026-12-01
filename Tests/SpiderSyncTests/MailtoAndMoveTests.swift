@@ -10,7 +10,7 @@ import Testing
         let url = try #require(URL(string: "mailto:elin@northwind.example,maya@lease.example?subject=Hello%20there&cc=a@x.example&bcc=b@x.example&body=Line%20one%0D%0ALine%20two"))
         let m = try #require(MailtoLink.message(from: url, me: me, signature: "Nihal"))
         #expect(m.to.map(\.address) == ["elin@northwind.example", "maya@lease.example"])
-        #expect(m.cc.map(\.address) == ["a@x.example"] && m.bcc.map(\.address) == ["b@x.example"])
+        #expect(m.cc.map(\.address) == ["a@x.example"] && m.bcc.isEmpty)   // a link cannot add a hidden recipient
         #expect(m.subject == "Hello there")
         #expect(m.text == "Line one\nLine two\n\n-- \nNihal")
         #expect(m.from == me)

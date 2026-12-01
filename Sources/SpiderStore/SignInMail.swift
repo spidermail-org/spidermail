@@ -17,14 +17,34 @@ public enum SignInMail {
         "restablecer", "contraseña",
     ]
 
+    /// Phrases that mark sign-in mail when they appear in the text, whatever the subject says
+    /// ("Hello from Northwind" with a reset link inside).
+    static let bodyPhrases = [
+        "verification code", "security code", "login code", "log-in code", "sign-in code", "sign in code", "authentication code",
+        "confirmation code", "access code", "one-time", "one time pass", "passcode", "recovery code", "backup code",
+        "magic link", "sign-in link", "sign in link", "login link", "log-in link",
+        "reset your password", "password reset", "reset password", "choose a new password", "set your password", "set a new password",
+        "create a new password", "temporary password", "forgot your password",
+        "verify your email", "confirm your email", "verify your account", "confirm your account", "verify your device", "verify your identity",
+        "click here to sign in", "click to sign in", "link to sign in", "link to log in", "button to sign in", "button to log in",
+        "two-factor", "2fa code", "bestätigungscode", "sicherheitscode", "passwort zurücksetzen", "code de vérification",
+        "réinitialiser votre mot de passe", "código de verificación", "restablecer tu contraseña", "restablecer su contraseña",
+    ]
+
     /// True for mail that should never be shown to an agent. Errs on the side of hiding.
-    public static func isSensitive(subject: String, snippet: String = "") -> Bool {
+    /// `body` is the message text when it is downloaded: list views know only the subject and the
+    /// preview, so anything that hands text to an agent must ask again with the body.
+    public static func isSensitive(subject: String, snippet: String = "", body: String = "") -> Bool {
         let s = subject.lowercased()
         if subjectPhrases.contains(where: { s.contains($0) }) { return true }
         // "482913 is your Northwind code", "Your code: 482913".
         if code(in: subject) != nil, s.contains("code") || s.contains("código") || s.contains("pin") { return true }
-        let p = snippet.lowercased()
-        return code(in: snippet) != nil && ["verification code", "security code", "one-time", "login code", "sign-in code", "passcode", "otp"].contains { p.contains($0) }
+        for text in [snippet, String(body.prefix(4000))] where !text.isEmpty {
+            let t = text.lowercased()
+            if bodyPhrases.contains(where: { t.contains($0) }) { return true }
+            if code(in: text) != nil { return true }
+        }
+        return false
     }
 
     // NSRegularExpression: Swift Regex has no lookbehind. Immutable after creation, so safe to share.

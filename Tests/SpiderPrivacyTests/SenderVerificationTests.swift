@@ -37,3 +37,32 @@ import Testing
         #expect(!SenderVerification.isAuthenticated(rawMessage: raw(["Authentication-Results: mx.example; dkim=pass header.d=example"]), fromAddress: "news@papier.example"))
     }
 }
+
+/// Headers a sender can shape must not read as a pass.
+@Suite struct SenderVerificationForgeryTests {
+    func verified(_ header: String, from: String = "news@bank.example") -> Bool {
+        let raw = "Authentication-Results: \(header)\r\nFrom: \(from)\r\nSubject: x\r\n\r\nbody"
+        return SenderVerification.isAuthenticated(rawMessage: Data(raw.utf8), fromAddress: from)
+    }
+
+    @Test func realProviderHeadersStillPass() {
+        #expect(verified("mx.google.com; dkim=pass header.i=@bank.example header.s=s1 header.b=abc; spf=pass (google.com: domain of x@bank.example designates 1.2.3.4 as permitted sender) smtp.mailfrom=x@bank.example; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=bank.example"))
+        #expect(verified("spf=pass (sender IP is 1.2.3.4) smtp.mailfrom=bank.example; dkim=pass (signature was verified) header.d=bank.example;dmarc=pass action=none header.from=bank.example;compauth=pass reason=100".replacingOccurrences(of: "spf=pass", with: "mx.outlook.example; spf=pass", options: .anchored)))
+        #expect(verified("mx.example; dkim = pass header.d = mail.bank.example"))
+    }
+
+    @Test func plantedWordsDoNotPass() {
+        // The envelope sender is the attacker's to choose, and providers echo it.
+        #expect(!verified(#"mx.example; spf=pass smtp.mailfrom="x dmarc=pass header.from=bank.example"@evil.example; dmarc=fail header.from=bank.example"#))
+        #expect(!verified("mx.example; spf=pass (dmarc=pass header.from=bank.example) smtp.mailfrom=evil.example"))
+        #expect(!verified("mx.example; spf=pass smtp.mailfrom=dmarc=pass@evil.example; dkim=fail header.d=bank.example"))
+        #expect(!verified("mx.example; x-dmarc=pass header.from=bank.example"))
+        #expect(!verified("mx.example; spf=pass smtp.mailfrom=xdmarc=pass.header.from=bank.example"))
+        // A pass for another domain proves nothing about this From.
+        #expect(!verified("mx.example; dmarc=pass header.from=evil.example"))
+        #expect(!verified("mx.example; dmarc=pass"))
+        // DMARC failed: a DKIM pass must not rescue it.
+        #expect(!verified("mx.example; dkim=pass header.d=bank.example; dmarc=fail header.from=bank.example"))
+        #expect(!verified("mx.example; dkim=pass (unclosed header.d=bank.example"))
+    }
+}

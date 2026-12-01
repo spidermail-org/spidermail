@@ -46,7 +46,8 @@ struct AttachmentStrip: View {
     }
 
     static func icon(for file: MailAttachment) -> NSImage {
-        let type = UTType(mimeType: file.mimeType) ?? UTType(filenameExtension: (file.filename as NSString).pathExtension) ?? .data
+        // By name, as Finder will see it once saved: the sender's Content-Type could say "PDF" for a script.
+        let type = UTType(filenameExtension: (file.filename as NSString).pathExtension) ?? UTType(mimeType: file.mimeType) ?? .data
         return NSWorkspace.shared.icon(for: type)
     }
 }

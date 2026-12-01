@@ -33,12 +33,4 @@ public final class NetworkLedger: Sendable {
         record(kind, host: endpoint.host, port: endpoint.port, encrypted: endpoint.security != .plainText,
                accountID: accountID, detail: detail)
     }
-
-    /// Hosts a page will contact once remote content is allowed, from the URLs the privacy
-    /// pipeline parked in data-spider-blocked-* attributes and CSS.
-    public static func remoteHosts(inHTML html: String) -> [String] {
-        let pattern = try! Regex(#"(?i)\bhttps?://([a-z0-9.-]+)"#)
-        let hosts = html.matches(of: pattern).compactMap { $0.output[1].substring.map { String($0).lowercased() } }
-        return Array(Set(hosts)).sorted()
-    }
 }

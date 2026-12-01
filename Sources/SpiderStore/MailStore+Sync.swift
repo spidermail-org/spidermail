@@ -136,8 +136,7 @@ extension MailStore {
                     existing.selectable = folder.selectable
                     try existing.update(db)
                 } else {
-                    var new = folder
-                    try new.insert(db)
+                    try folder.insert(db)
                 }
             }
         }

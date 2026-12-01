@@ -58,4 +58,38 @@ public enum Attachments {
         let second = clean(fallback)
         return second.isEmpty ? "attachment" : second
     }
+
+    /// What opening a file straight from a message could do, judged by its name: the extension
+    /// decides which app macOS starts, whatever Content-Type the sender wrote.
+    public enum Handling: Equatable, Sendable {
+        /// Documents, pictures, archives: preview and open as usual.
+        case ordinary
+        /// Shown by a web engine (HTML, SVG, web archives) or just a pointer to an address
+        /// (.webloc, .url): previewing or opening it contacts whatever it names, outside the
+        /// network ledger. Save it first.
+        case web
+        /// Programs, scripts, installers, disk images, macro documents. Save it first.
+        case runs
+    }
+
+    static let webExtensions: Set<String> = [
+        "html", "htm", "xhtml", "xht", "shtml", "svg", "svgz", "mht", "mhtml", "webarchive", "webloc", "inetloc", "url",
+        "fileloc", "webbookmark", "xml", "xsl", "xslt",
+    ]
+    static let runExtensions: Set<String> = [
+        "app", "command", "terminal", "tool", "sh", "zsh", "bash", "csh", "ksh", "fish", "py", "pyc", "rb", "pl", "php", "js", "mjs",
+        "scpt", "scptd", "applescript", "workflow", "action", "shortcut", "jar", "jnlp", "class", "pkg", "mpkg", "dmg", "iso", "img",
+        "sparseimage", "exe", "bat", "cmd", "com", "msi", "vbs", "vbe", "jse", "wsf", "wsh", "ps1", "lnk", "scr", "pif", "hta", "cpl",
+        "reg", "mobileconfig", "configprofile", "prefpane", "osax", "kext", "plugin", "bundle", "dylib", "docm", "dotm", "xlsm",
+        "xltm", "xlam", "pptm", "potm", "ppam", "sldm", "alfredworkflow", "safariextz", "appex", "ipa", "apk", "deb", "rpm", "run",
+    ]
+
+    public static func handling(filename: String) -> Handling {
+        // Trailing dots and spaces are ignored by the file system when it picks the type.
+        let name = filename.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let ext = (name as NSString).pathExtension
+        if runExtensions.contains(ext) { return .runs }
+        if webExtensions.contains(ext) { return .web }
+        return .ordinary
+    }
 }

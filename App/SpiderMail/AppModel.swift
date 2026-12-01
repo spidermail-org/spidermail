@@ -82,7 +82,10 @@ final class AppModel {
     private(set) var imageState: ImageState = .blocked
 
     /// The file Quick Look is showing (set by `quickLook`, cleared when the panel closes).
-    var previewURL: URL?
+    var previewURL: URL? {
+        // The decrypted copy goes away with the preview, not at quit.
+        didSet { if let old = oldValue, old != previewURL { AttachmentFiles.remove(old) } }
+    }
     private(set) var status = ""
     private(set) var lastError: String?
     var showAddAccount = false
@@ -252,7 +255,8 @@ final class AppModel {
     func addAccount(_ config: AccountConfig, password: String) async throws {
         try await prepareStore()
         status = "Signing in to \(config.imap.host)..."
-        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password)
+        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: config.username, password: password,
+                                                                 ledger: ledger, accountID: config.id)
         await probe.disconnect()
         try await Keychain.writeAsync(Data(password.utf8), service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
         try register(config)
@@ -286,7 +290,8 @@ final class AppModel {
         let config = AccountConfig(email: email, displayName: email, imap: servers.imap, smtp: servers.smtp,
                                    username: email, auth: .microsoft)
         let tokenSource = tokenProvider(tokens, clientID: clientID, keychainAccount: config.passwordKeychainAccount)
-        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(tokenSource))
+        let probe = try await SwiftMailIMAPSession.connect(endpoint: config.imap, username: email, credential: .oauth(tokenSource),
+                                                                 ledger: ledger, accountID: config.id)
         await probe.disconnect()
         try await Keychain.writeAsync(try JSONEncoder().encode(tokens), service: AccountConfig.oauthTokensService, account: config.passwordKeychainAccount)
         try register(config)
@@ -1130,18 +1135,22 @@ final class AppModel {
             do {
                 let ai = try await self.makeAI()
                 // Follow-up questions ("and where is it?") search with the earlier question's words too.
-                let found = try store.relevantMessages(for: previous.map { $0.question + " " + q } ?? q, accountIDs: scope, limit: 20)
-                    .filter { !SignInMail.isSensitive(subject: $0.subject, snippet: $0.snippet) }
+                // Sign-in mail is recognised from the text too, not only the subject, before anything is picked.
+                var found: [(message: StoredMessage, text: String)] = []
+                for m in try store.relevantMessages(for: previous.map { $0.question + " " + q } ?? q, accountIDs: scope, limit: 20) {
+                    let body = m.id.flatMap { try? store.body(messageRowID: $0) }
+                    let full = body.flatMap { $0.text ?? $0.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } } ?? m.snippet
+                    if !SignInMail.isSensitive(subject: m.subject, snippet: m.snippet, body: full) { found.append((m, full)) }
+                }
                 guard !found.isEmpty else {
                     finish { $0.answer = "Nothing in the mail on this Mac matches that. Try other words, or search for older mail first so it is downloaded." }
                     return
                 }
-                let picked = Array(found.prefix(ai.askLimits.messages))
-                let mail = picked.map { m -> AIMail in
-                    let body = m.id.flatMap { try? store.body(messageRowID: $0) }
-                    let full = body.flatMap { $0.text ?? $0.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } } ?? m.snippet
-                    return AIMail(from: m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>", date: m.date,
-                                  subject: m.subject, text: QuotedText.split(full).body)
+                let chosen = Array(found.prefix(ai.askLimits.messages))
+                let picked = chosen.map(\.message)
+                let mail = chosen.map { m, full in
+                    AIMail(from: m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>", date: m.date,
+                           subject: m.subject, text: QuotedText.split(full).body)
                 }
                 let answer = try await ai.ask(q, mail: mail, previous: previous)
                 finish {
@@ -1185,13 +1194,29 @@ final class AppModel {
 
     /// Shows the attachment in Quick Look (a quarantined copy in the app's temporary folder).
     func quickLook(_ attachment: MailAttachment) {
+        guard allowsOpening(attachment) else { return }
         do { previewURL = try AttachmentFiles.write(attachment) } catch { report(error) }
     }
 
     /// Opens the attachment in the app macOS picks for it. Gatekeeper checks it first, as it
     /// would a download.
     func openAttachment(_ attachment: MailAttachment) {
+        guard allowsOpening(attachment) else { return }
         do { AttachmentFiles.open(try AttachmentFiles.write(attachment)) } catch { report(error) }
+    }
+
+    /// Files that run, or that a web engine shows, are not opened or previewed from here: say why
+    /// and leave Save As, so starting one is a deliberate act in Finder.
+    private func allowsOpening(_ attachment: MailAttachment) -> Bool {
+        switch Attachments.handling(filename: attachment.filename) {
+        case .ordinary:
+            return true
+        case .web:
+            lastError = "\(attachment.filename) is a web page or a link file. Opening it here would contact whatever it points to, outside the network ledger. Use Save As if you trust the sender."
+        case .runs:
+            lastError = "\(attachment.filename) is a program, script or installer. Spider Mail does not open those. Use Save As if you trust the sender."
+        }
+        return false
     }
 
     /// Asks where to save the attachment, then writes it there.
@@ -1410,7 +1435,8 @@ final class AppModel {
                                                        pipeline: MailHTMLPipeline(), allowRemoteContent: true)
         else { return }
         // The web view, not our code, makes these requests; record where they will go first.
-        for host in NetworkLedger.remoteHosts(inHTML: current.html ?? "") {
+        // From the page as it will be shown: images and CSS backgrounds, not links, not trackers.
+        for host in MailHTMLPipeline().remoteHosts(inProcessedHTML: rendered.html ?? "") {
             ledger?.record(.remoteContent, host: host, port: nil, encrypted: false, accountID: selectedMessage?.accountID,
                            detail: "Images in \"\(selectedMessage?.subject ?? "a message")\"")
         }
@@ -1443,10 +1469,14 @@ final class AppModel {
             guard let syncer = syncer(account.id) else { return }
             Task {
                 do {
-                    let request = OutgoingMessage(from: account.address, to: [MailAddress(address: to)], subject: subject, text: body)
-                    _ = try await syncer.queueSend(request, fromDraft: nil, delay: 0)
-                    scheduleSendFlush(account.id, after: 0)
-                    status = "Unsubscribe email sent to \(list)"
+                    // The message's sender wrote this address and text. It goes out like any other
+                    // mail of yours: named in the Undo bar, with the usual time to stop it.
+                    let request = OutgoingMessage(from: account.address, to: [MailAddress(address: to)],
+                                                  subject: String(subject.prefix(200)), text: String(body.prefix(1000)))
+                    let ticket = try await syncer.queueSend(request, fromDraft: nil)
+                    undoOffer = UndoOffer(label: "Sending unsubscribe email to \(to)", target: .send(ticket, accountID: account.id))
+                    scheduleSendFlush(account.id, after: AccountSyncer.defaultUndoSendDelay + 0.5)
+                    status = "Unsubscribing from \(list)"
                 } catch {
                     report(error)
                 }

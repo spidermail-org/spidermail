@@ -38,9 +38,13 @@ struct MessageWebView: NSViewRepresentable {
         Task { @MainActor in
             let controller = view.configuration.userContentController
             controller.removeAllContentRuleLists()
-            if !allowRemote, let rules = await Self.blockAllNetwork() {
-                controller.add(rules)
+            // Fail closed: without its rule list the page is not shown at all. (Until 2026-12-01 a
+            // rule WebKit rejected was ignored here, which left the pipeline as the only layer.)
+            guard let rules = await Self.rules(allowImages: allowRemote) else {
+                view.loadHTMLString(Self.wrap("<p>This message cannot be shown: network blocking could not be set up.</p>"), baseURL: nil)
+                return
             }
+            controller.add(rules)
             view.loadHTMLString(document, baseURL: nil)
         }
     }
@@ -54,15 +58,35 @@ struct MessageWebView: NSViewRepresentable {
         """
     }
 
-    @MainActor static var cachedRules: WKContentRuleList?
+    /// WebKit's rule syntax has no alternation ("(a|b)" does not compile), so each list is a
+    /// block-everything rule followed by exceptions. Checked in a live web view on 2026-12-01:
+    /// `blockAll` lets through only `cid:`; `imagesOnly` lets through images and nothing else
+    /// (no frames, style sheets, fonts, media, scripts or fetches).
+    static let blockAllJSON = """
+        [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+         {"trigger":{"url-filter":"^cid:"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}},
+         {"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]
+        """
+    static let imagesOnlyJSON = """
+        [{"trigger":{"url-filter":".*","resource-type":["document","style-sheet","script","font","raw","svg-document","media","popup","ping","fetch","websocket","other"]},"action":{"type":"block"}},
+         {"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}}]
+        """
 
-    @MainActor static func blockAllNetwork() async -> WKContentRuleList? {
-        if let cachedRules { return cachedRules }
-        let json = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
-        let rules = try? await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "spider-block-network", encodedContentRuleList: json)
-        cachedRules = rules
-        return rules
+    @MainActor static var cachedRules: [Bool: WKContentRuleList] = [:]
+
+    @MainActor static func rules(allowImages: Bool) async -> WKContentRuleList? {
+        if let cached = cachedRules[allowImages] { return cached }
+        do {
+            let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: allowImages ? "spider-images-only-v2" : "spider-block-all-v2",
+                encodedContentRuleList: allowImages ? imagesOnlyJSON : blockAllJSON)
+            cachedRules[allowImages] = rules
+            return rules
+        } catch {
+            FileHandle.standardError.write(Data("[spider-mail] content rule list failed to compile: \(error)\n".utf8))
+            return nil
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {

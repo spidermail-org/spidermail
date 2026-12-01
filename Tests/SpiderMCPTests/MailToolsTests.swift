@@ -122,6 +122,21 @@ final class Flags: @unchecked Sendable {
         #expect(log.first?.summary == "Read \"Invoice November\"" && log.first?.client == "test-agent" && log.first?.changed == false)
     }
 
+    /// The subject and preview look harmless; the reset link is in the text.
+    @Test func signInMailIsRecognisedFromItsTextBeforeAnAgentReadsIt() async throws {
+        let rowID = try id(2)
+        let text = "Hi,\n\nWe received a request to reset your password. Open https://northwind.example/r/9f3a to choose a new one."
+        let raw = Data("From: a@b.example\r\nSubject: Saturday ride\r\nMessage-ID: <2@me@spider.test>\r\n\r\n\(text)".utf8)
+        try store.saveBody(StoredBody(messageRowID: rowID, raw: raw, text: text, html: nil, trackersRemoved: 0, remoteBlocked: 0, attachmentNames: []))
+        let r = await call("read_message", ["id": .number(Double(rowID))])
+        #expect(r.isError && !r.text.contains("9f3a"))
+        let thread = await call("read_message", ["id": .number(Double(rowID)), "include_thread": true])
+        #expect(!thread.text.contains("9f3a"))
+        let draft = await call("create_draft", ["reply_to_id": .number(Double(rowID)), "body": "x"])
+        #expect(draft.isError)
+        #expect(try store.drafts(accountID: "me@spider.test").isEmpty)
+    }
+
     @Test func missingBodyIsRequestedFromTheRunningApp() async throws {
         let rowID = try id(2)
         // App not running: says so, asks for nothing.

@@ -68,3 +68,17 @@ import Testing
         #expect(long.count == 200 && long.hasSuffix(".pdf"))
     }
 }
+
+@Suite struct AttachmentHandlingTests {
+    @Test func namesDecideNotTheSendersContentType() {
+        for name in ["invoice.pdf", "photo.JPG", "notes.txt", "sheet.xlsx", "archive.zip", "talk.key", "message.eml", "event.ics"] {
+            #expect(Attachments.handling(filename: name) == .ordinary, "\(name)")
+        }
+        for name in ["page.html", "logo.SVG", "Open me.webloc", "site.url", "saved.webarchive", "share.inetloc", "feed.xml"] {
+            #expect(Attachments.handling(filename: name) == .web, "\(name)")
+        }
+        for name in ["Invoice.pdf.command", "setup.pkg", "tool.app", "run.sh", "macro.docm", "payload.dmg", "a.EXE", "x.scpt", "trailing.command. "] {
+            #expect(Attachments.handling(filename: name) == .runs, "\(name)")
+        }
+    }
+}

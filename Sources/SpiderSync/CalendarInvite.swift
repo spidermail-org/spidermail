@@ -171,7 +171,13 @@ public struct CalendarInvite: Equatable, Sendable {
         lines.append("ATTENDEE;PARTSTAT=\(answer.rawValue)\(cn):mailto:\(me.address)")
         lines.append("SUMMARY:\(escape(summary))")
         lines += ["END:VEVENT", "END:VCALENDAR"]
-        return lines.map(Self.fold).joined(separator: "\r\n") + "\r\n"
+        // Lines copied from the invitation (UID, DTSTART, ORGANIZER...) must stay one line each: a
+        // stray line break in them would add properties of the sender's choosing to our reply.
+        return lines.map { line in
+            var scalars = String.UnicodeScalarView()
+            scalars.append(contentsOf: line.unicodeScalars.filter { $0.value >= 0x20 || $0 == "\t" })
+            return Self.fold(String(scalars))
+        }.joined(separator: "\r\n") + "\r\n"
     }
 
     /// Lines longer than 75 bytes are folded with CRLF + space (RFC 5545 3.1).

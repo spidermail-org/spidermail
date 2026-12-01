@@ -102,11 +102,6 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         #expect(d.first { $0.host == "imap.example.com" }?.kinds == ["imap", "imapPush"])
         #expect(d.first { $0.host == "127.0.0.1" }?.allEncrypted == false)
     }
-
-    @Test func remoteHostsFromBlockedHTML() {
-        let html = #"<img data-spider-blocked-src="https://cdn.Papier.example/a.jpg"><td style="background:none" data-spider-blocked-background="http://img.example/b.png">"#
-        #expect(NetworkLedger.remoteHosts(inHTML: html) == ["cdn.papier.example", "img.example"])
-    }
 }
 
 /// Fails the build when networking or analytics code appears outside the files that record
@@ -126,6 +121,23 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
         // OAuth.swift: the sign-in redirect receiver, bound to 127.0.0.1 only (inbound, local).
         "NWConnection": ["Sources/SpiderSync/OAuth.swift"], "NWListener": ["Sources/SpiderSync/OAuth.swift"], "NWBrowser": [], "CFSocket": [], "CFStream": [],
         "NSURLConnection": [], "ClientBootstrap": [], "getaddrinfo": [], "contentsOf: URL(string": [],
+        "URLRequest": ["Sources/SpiderSync/Unsubscribe.swift", "Sources/SpiderSync/OAuth.swift", "Sources/SpiderAI/AnthropicProvider.swift"],
+        "WKWebView": ["App/SpiderMail/Views/MessageWebView.swift"],
+        // ConnectivityWatcher.swift: watches whether a network exists; it connects to nothing.
+        "NWPathMonitor": ["App/SpiderMail/ConnectivityWatcher.swift"],
+        "import Network": ["Sources/SpiderSync/OAuth.swift", "App/SpiderMail/ConnectivityWatcher.swift"],
+        // RootView.swift: Quick Look of an attachment copy; AppModel refuses web and program files first.
+        "quickLookPreview": ["App/SpiderMail/Views/RootView.swift"], "QLPreview": [],
+        // Only the adapters and the offline MIME readers may see SwiftMail.
+        "import SwiftMail": ["Sources/SpiderSync/SwiftMailIMAPSession.swift", "Sources/SpiderSync/SwiftMailSMTPTransport.swift",
+                             "Sources/SpiderSync/InlineImages.swift", "Sources/SpiderSync/CalendarInvite.swift",
+                             "Sources/SpiderSync/AccountSyncer.swift", "Sources/SpiderSync/ComposeFactory.swift",
+                             "Sources/SpiderSync/Attachments.swift"],
+        // Ways to reach the network (or start something that does) that nothing uses today.
+        "NSSharingService": [], "openURL": [], "Link(destination": [], "AsyncImage": [], "ASWebAuthenticationSession": [],
+        "SFSafari": [], "Process(": [], "NSTask": [], "socket(": [], "NetService": [], "import CloudKit": [], "import NIO": [],
+        "NSWorkspace.shared.openApplication": [], "URLCache.shared": [], "HTTPCookieStorage.shared": [], "AVPlayer": [],
+        "MKMapView": [], "NSAppleScript": [], "NSUserScriptTask": [], "NSXPCConnection": [], "CFNetwork": [], "nw_connection": [],
     ]
 
     static let bannedModules = ["Firebase", "Sentry", "Mixpanel", "Amplitude", "Segment", "TelemetryDeck", "Bugsnag",

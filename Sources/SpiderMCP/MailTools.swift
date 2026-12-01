@@ -150,6 +150,13 @@ public struct MailTools: MCPToolProvider {
         }
     }
 
+    /// The second look, once the text is known: a subject like "Hello" can sit on a reset link.
+    func hiddenByText(_ m: StoredMessage, _ body: StoredBody?) -> Bool {
+        guard !asUser, let body else { return false }
+        let full = body.text ?? body.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        return SignInMail.isSensitive(subject: m.subject, snippet: m.snippet, body: full)
+    }
+
     static let hiddenNote = "Sign-in codes, sign-in links, password resets and Trash are never shown to agents."
 
     // MARK: Helpers
@@ -307,11 +314,21 @@ public struct MailTools: MCPToolProvider {
             let members = visible(try store.threadMessages(accountID: message.accountID, threadID: thread), includeJunk: true)
                 .sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
             for m in members.suffix(15) {
-                parts.append(render(m, body: try await body(of: m), newPartOnly: members.count > 1))
+                let stored = try await body(of: m)
+                if hiddenByText(m, stored) {
+                    parts.append("id: \(m.id ?? 0)\n[Not shown: sign-in mail. " + Self.hiddenNote + "]")
+                } else {
+                    parts.append(render(m, body: stored, newPartOnly: members.count > 1))
+                }
             }
             if members.count > 15 { parts.insert("[Conversation of \(members.count) messages; the newest 15 are shown.]", at: 0) }
         } else {
-            parts.append(render(message, body: try await body(of: message), newPartOnly: false))
+            let stored = try await body(of: message)
+            guard !hiddenByText(message, stored) else {
+                log(client, "read_message", "Was refused a hidden message (sign-in mail)", account: message.accountID)
+                return .error("That message is not available to agents. " + Self.hiddenNote)
+            }
+            parts.append(render(message, body: stored, newPartOnly: false))
         }
         log(client, "read_message", "Read \"\(message.subject.prefix(80))\"" + (parts.count > 1 ? " and its conversation" : ""), account: message.accountID)
         return MCPToolResult(untrusted("\n\n") + parts.joined(separator: "\n\n----------\n\n"))
@@ -381,6 +398,8 @@ public struct MailTools: MCPToolProvider {
             guard let stored = try await body(of: original) else {
                 return .error("The message to reply to is not downloaded to this Mac yet. Open it in Spider Mail first, or try again.")
             }
+            // A reply quotes the original, and the agent could read the draft's text back.
+            guard !hiddenByText(original, stored) else { return .error("No message with id \(replyID).") }
             let me = MailAddress(name: account.displayName == account.email ? nil : account.displayName, address: account.email)
             message = try ComposeFactory.make(.reply, original: stored.raw, me: me, signature: try store.signature(accountID: account.id))
             message.text = text.trimmingCharacters(in: .newlines) + message.text
