@@ -714,7 +714,7 @@ final class AppModel {
     }
 
     /// Each account's inbox stays live (IDLE) whatever is on screen, so unread counts are current.
-    private func startInboxWatch(_ runtime: AccountRuntime) {
+    private func startInboxWatch(_ runtime: AccountRuntime, attempt: Int = 0) {
         runtime.inboxTask?.cancel()
         guard let inbox = runtime.inboxName else { return }
         let ref = FolderRef.folder(account: runtime.config.id, name: inbox)
@@ -738,7 +738,19 @@ final class AppModel {
                     self.notifyNewMail(report, runtime: runtime)
                 }
             } catch {
-                self?.report(error, account: runtime.config.email)
+                // Push failed (the IDLE connection could not sign in, or dropped for good). Not worth
+                // an alert: fetch mail the plain way now, then try push again with a growing pause.
+                guard let self, !Task.isCancelled, self.runtimes[runtime.config.id] === runtime else { return }
+                self.debugLog("inbox push failed for \(runtime.config.email) (\(error)); retry \(attempt + 1)")
+                if (try? await syncer.syncFolder(inbox)) != nil {
+                    self.unread[ref] = (try? self.store?.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
+                    self.updateAllInboxesUnread()
+                    self.reloadMessages()
+                }
+                let delays: [Double] = [15, 30, 60, 120, 300]
+                try? await Task.sleep(for: .seconds(delays[min(attempt, delays.count - 1)]))
+                guard !Task.isCancelled, self.runtimes[runtime.config.id] === runtime else { return }
+                self.startInboxWatch(runtime, attempt: attempt + 1)
             }
         }
     }

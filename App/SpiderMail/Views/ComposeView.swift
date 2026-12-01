@@ -11,6 +11,21 @@ struct ComposeView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     let draftID: Int64
 
+    init(draftID: Int64) { self.draftID = draftID }
+
+    #if DEBUG
+    /// For design snapshots: starts filled in, without loading a draft.
+    init(draftID: Int64, preview: OutgoingMessage, showBcc: Bool = false) {
+        self.draftID = draftID
+        _message = State(initialValue: preview)
+        _to = State(initialValue: MailAddress.formatList(preview.to))
+        _cc = State(initialValue: MailAddress.formatList(preview.cc))
+        _subject = State(initialValue: preview.subject)
+        _attachments = State(initialValue: preview.attachments)
+        _showBcc = State(initialValue: showBcc)
+    }
+    #endif
+
     @State private var message: OutgoingMessage?
     @State private var lastSaved: OutgoingMessage?
     @State private var note: String?
@@ -34,114 +49,40 @@ struct ComposeView: View {
     @State private var namingTemplate = false
     @State private var templateName = ""
 
+    var canSendNow: Bool {
+        !sending && model.canSend(draftID: draftID) && !MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty
+    }
+
+    /// Same look as the main window: floating cards on the gradient, hidden title bar, borderless
+    /// fields with hairlines, round theme buttons, and the accent Send button.
     var body: some View {
-        VStack(spacing: 0) {
-            if let note {
-                Label(note, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(.yellow.opacity(0.15))
-            }
-            Form {
-                let identities = model.identities(forDraft: draftID)
-                if identities.count > 1, message != nil {
-                    Picker("From:", selection: Binding(get: { message?.from ?? identities[0] }, set: { message?.from = $0; fromChanged += 1 })) {
-                        ForEach(identities, id: \.self) { Text($0.display).tag($0) }
+        ZStack {
+            Theme.windowGradient.ignoresSafeArea()
+            VStack(spacing: 10) {
+                VStack(spacing: 0) {
+                    header
+                    if let note {
+                        Label(note, systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .background(Theme.flag.opacity(0.15))
                     }
-                } else if let from = model.sendingAccountEmail(draftID: draftID) {
-                    LabeledContent("From:", value: from)
+                    fields
+                    if !suggestions.isEmpty { suggestionStrip }
+                    FormatBar(controller: format)
+                    Divider()
+                    RichTextEditor(text: $content, controller: format)
+                    if !attachments.isEmpty { attachmentStrip }
                 }
-                recipientField("To:", text: $to, field: .to)
-                recipientField("Cc:", text: $cc, field: .cc)
-                if showBcc { recipientField("Bcc:", text: $bcc, field: .bcc) }
-                TextField("Subject:", text: $subject)
+                .card()
+                actionBar.card()
             }
-            .formStyle(.columns)
-            .padding()
-            if !suggestions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(suggestions.enumerated()), id: \.element.address) { index, s in
-                            Button { accept(s) } label: {
-                                HStack(spacing: 4) {
-                                    if let name = s.name { Text(name).fontWeight(.medium) }
-                                    Text(s.address).foregroundStyle(.secondary)
-                                    if index == 0 { Text("⇥").foregroundStyle(.tertiary) }
-                                }
-                                .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
-                                .background(index == 0 ? Theme.selection : Theme.field, in: .capsule)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal).padding(.bottom, 8)
-                }
-                .accessibilityLabel("Suggested recipients")
-            }
-            Divider()
-            FormatBar(controller: format)
-            Divider()
-            RichTextEditor(text: $content, controller: format)
-            if !attachments.isEmpty {
-                Divider()
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(Array(attachments.enumerated()), id: \.offset) { index, file in
-                            HStack(spacing: 4) {
-                                Image(systemName: "paperclip")
-                                Text(file.filename).lineLimit(1)
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file))
-                                    .foregroundStyle(.secondary)
-                                Button { attachments.remove(at: index) } label: { Image(systemName: "xmark.circle.fill") }
-                                    .buttonStyle(.plain)
-                                    .help("Remove attachment")
-                            }
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(.quaternary, in: .capsule)
-                        }
-                    }
-                    .padding(8)
-                }
-            }
+            .padding(10)
         }
-        .frame(minWidth: 520, minHeight: 420)
+        .ignoresSafeArea(.container, edges: .top)
+        .frame(minWidth: 560, minHeight: 460)
         .navigationTitle(subject.isEmpty ? "New Message" : subject)
-        .toolbar {
-            ToolbarItemGroup {
-                Button { importing = true } label: { Label("Attach", systemImage: "paperclip") }
-                    .help("Attach files")
-                Menu {
-                    ForEach(model.templates) { template in
-                        Button(template.name) { insert(template) }
-                    }
-                    if !model.templates.isEmpty { Divider() }
-                    Button("Save This Message as a Template…") { templateName = subject; namingTemplate = true }
-                    if !model.templates.isEmpty {
-                        Menu("Delete Template") {
-                            ForEach(model.templates) { template in Button(template.name, role: .destructive) { model.deleteTemplate(template) } }
-                        }
-                    }
-                } label: { Label("Templates", systemImage: "doc.on.doc") }
-                    .help("Insert a saved text. {first_name}, {name} and {date} are filled in.")
-                Toggle(isOn: $showBcc) { Label("Bcc", systemImage: "eye.slash") }
-                    .help("Show Bcc")
-                Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard", systemImage: "trash") }
-                    .help("Discard draft")
-                Menu {
-                    ForEach([SnoozePreset.laterToday, .tomorrow, .nextWeek], id: \.self) { preset in
-                        let date = preset.date()
-                        Button("\(preset.title) · \(date.formatted(date: .abbreviated, time: .shortened))") { Task { await send(at: date) } }
-                    }
-                } label: { Label("Send Later", systemImage: "clock") }
-                    .help("Send at a later time (while Spider Mail is open)")
-                    .disabled(sending || !model.canSend(draftID: draftID) || MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty)
-                Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane.fill") }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help(model.canSend(draftID: draftID) ? "Send (⌘↩)" : "Add an outgoing (SMTP) server to send")
-                    .disabled(sending || !model.canSend(draftID: draftID) || MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty)
-            }
-        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             for url in urls { attach(url) }
@@ -175,6 +116,156 @@ struct ComposeView: View {
                 model.mirrorDraft(draftID)  // window closed with the draft kept: copy it to the server
             }
         }
+    }
+
+
+    // MARK: Layout pieces
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(subject.trimmingCharacters(in: .whitespaces).isEmpty ? "New Message" : subject)
+                .font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            Spacer(minLength: 8)
+            RoundIconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc) { showBcc.toggle() }
+            RoundIconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
+        }
+        .padding(.leading, 78)   // room for the traffic lights
+        .padding(.trailing, 12).padding(.top, 10).padding(.bottom, 8)
+    }
+
+    private var fields: some View {
+        VStack(spacing: 0) {
+            Divider()
+            let identities = model.identities(forDraft: draftID)
+            fieldRow("From") {
+                if identities.count > 1, message != nil {
+                    Picker("", selection: Binding(get: { message?.from ?? identities[0] }, set: { message?.from = $0; fromChanged += 1 })) {
+                        ForEach(identities, id: \.self) { Text($0.display).tag($0) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                } else {
+                    Text(model.sendingAccountEmail(draftID: draftID) ?? "").foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            fieldRow("To") { recipientField(text: $to, field: .to) }
+            fieldRow("Cc") { recipientField(text: $cc, field: .cc) }
+            if showBcc { fieldRow("Bcc") { recipientField(text: $bcc, field: .bcc) } }
+            fieldRow("Subject") { TextField("", text: $subject).textFieldStyle(.plain).font(.system(size: 14, weight: .medium)) }
+        }
+    }
+
+    private func fieldRow(_ label: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(label).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 54, alignment: .trailing)
+                content()
+            }
+            .font(.system(size: 14))
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            Divider().padding(.leading, 16)
+        }
+    }
+
+    private var suggestionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(suggestions.enumerated()), id: \.element.address) { index, s in
+                    Button { accept(s) } label: {
+                        HStack(spacing: 4) {
+                            if let name = s.name { Text(name).fontWeight(.medium) }
+                            Text(s.address).foregroundStyle(.secondary)
+                            if index == 0 { Text("⇥").foregroundStyle(.tertiary) }
+                        }
+                        .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(index == 0 ? Theme.selection : Theme.field, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .accessibilityLabel("Suggested recipients")
+    }
+
+    private var attachmentStrip: some View {
+        VStack(spacing: 0) {
+            Divider()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(attachments.enumerated()), id: \.offset) { index, file in
+                        HStack(spacing: 5) {
+                            Image(systemName: "paperclip").foregroundStyle(.secondary)
+                            Text(file.filename).lineLimit(1)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(file.data.count), countStyle: .file)).foregroundStyle(.secondary)
+                            Button { attachments.remove(at: index) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).help("Remove attachment")
+                        }
+                        .font(.caption)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .background(Theme.field, in: .capsule)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            }
+        }
+    }
+
+    private func roundMenuIcon(_ systemImage: String) -> some View {
+        Image(systemName: systemImage).font(.system(size: 13, weight: .medium))
+            .frame(width: 34, height: 34)
+            .foregroundStyle(Color.primary.opacity(0.75))
+            .background(Theme.card, in: .circle)
+            .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 8) {
+            RoundIconButton(systemImage: "paperclip", help: "Attach files") { importing = true }
+            Menu {
+                ForEach(model.templates) { template in
+                    Button(template.name) { insert(template) }
+                }
+                if !model.templates.isEmpty { Divider() }
+                Button("Save This Message as a Template…") { templateName = subject; namingTemplate = true }
+                if !model.templates.isEmpty {
+                    Menu("Delete Template") {
+                        ForEach(model.templates) { template in Button(template.name, role: .destructive) { model.deleteTemplate(template) } }
+                    }
+                }
+            } label: { roundMenuIcon("doc.on.doc") }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Templates: insert a saved text. {first_name}, {name} and {date} are filled in.")
+            Spacer()
+            if !model.canSend(draftID: draftID) {
+                Text("Add an outgoing (SMTP) server to send").font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("⌘↩").font(.caption).foregroundStyle(.tertiary)
+            }
+            Menu {
+                ForEach([SnoozePreset.laterToday, .tomorrow, .nextWeek], id: \.self) { preset in
+                    let date = preset.date()
+                    Button("\(preset.title) · \(date.formatted(date: .abbreviated, time: .shortened))") { Task { await send(at: date) } }
+                }
+            } label: { roundMenuIcon("clock") }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Send later (while Spider Mail is open)")
+            .disabled(!canSendNow)
+            Button { Task { await send() } } label: {
+                HStack(spacing: 6) {
+                    Text("Send").font(.system(size: 13.5, weight: .semibold))
+                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).frame(height: 34)
+                .background(canSendNow ? Theme.accent : Theme.accent.opacity(0.35), in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.return, modifiers: .command)
+            .help("Send (⌘↩)")
+            .disabled(!canSendNow)
+        }
+        .padding(10)
     }
 
     /// Everything editable, so a change restarts the autosave timer.
@@ -226,8 +317,9 @@ struct ComposeView: View {
 
     // MARK: Recipient suggestions (from mail on this Mac)
 
-    private func recipientField(_ label: String, text: Binding<String>, field: Field) -> some View {
-        TextField(label, text: text)
+    private func recipientField(text: Binding<String>, field: Field) -> some View {
+        TextField("", text: text)
+            .textFieldStyle(.plain)
             .focused($focusedField, equals: field)
             .onKeyPress(.tab) {
                 guard focusedField == field, let first = suggestions.first else { return .ignored }

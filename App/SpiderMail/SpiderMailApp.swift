@@ -63,6 +63,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func snapshot(to path: String) {
         Task { @MainActor in
             let model = self.model
+            if path == "compose" {
+                // Only the compose window's design, light and dark.
+                try? await Task.sleep(for: .seconds(4))
+                let me = model.accounts.first?.address ?? MailAddress(address: "me@spider.test")
+                let preview = OutgoingMessage(from: me, to: [MailAddress(name: "Elin Lindqvist", address: "elin@northwind.example")],
+                                              subject: "Proofs for the Q4 print run", text: "",
+                                              attachments: [OutgoingAttachment(filename: "proofs-v3.pdf", mimeType: "application/pdf", data: Data(count: 482_000))])
+                for scheme in [ColorScheme.light, .dark] {
+                    let view = ComposeView(draftID: -1, preview: preview, showBcc: true).environment(model)
+                        .frame(width: 680, height: 600).environment(\.colorScheme, scheme)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    if let image = renderer.cgImage {
+                        Self.emit(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), name: scheme == .dark ? "compose-dark" : "compose")
+                    }
+                }
+                FileHandle.standardError.write(Data("[spider-mail] snapshot written\n".utf8))
+                return
+            }
             try? await Task.sleep(for: .seconds(5))
             model.selectedFolder = .allInboxes
             try? await Task.sleep(for: .seconds(1))
@@ -175,6 +194,9 @@ struct SpiderMailApp: App {
                 .environment(model)
                 .frame(minWidth: 1080, minHeight: 620)
         }
+        // mailto: links are handled by the app delegate; without this SwiftUI opens another
+        // main window for every link.
+        .handlesExternalEvents(matching: [])
         .windowStyle(.hiddenTitleBar)
         .windowBackgroundDragBehavior(.enabled)  // drag the window by the gradient around the panes
         .defaultSize(width: 1320, height: 820)
@@ -206,7 +228,10 @@ struct SpiderMailApp: App {
                 ComposeView(draftID: draftID).environment(model)
             }
         }
-        .defaultSize(width: 640, height: 560)
+        .handlesExternalEvents(matching: [])
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
+        .defaultSize(width: 680, height: 600)
     }
 }
 

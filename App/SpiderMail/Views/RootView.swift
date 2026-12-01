@@ -31,10 +31,11 @@ struct RootView: View {
             .padding(10)
         }
         .ignoresSafeArea(.container, edges: .top)
-        .onChange(of: model.draftToOpen) { _, id in
-            guard let id else { return }
-            openWindow(id: "compose", value: id)
+        .onChange(of: model.draftToOpen) { _, _ in
+            // Read and clear it first: with two main windows open, only one of them may answer.
+            guard let id = model.draftToOpen else { return }
             model.draftToOpen = nil
+            openWindow(id: "compose", value: id)
         }
         .confirmationDialog(
             model.selectedMessages.count == 1 ? "Delete this message permanently?" : "Delete \(model.selectedMessages.count) messages permanently?",
