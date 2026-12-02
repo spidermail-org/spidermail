@@ -22,12 +22,24 @@ export const viewport: Viewport = {
   ],
 };
 
-/* No analytics and no third-party script, deliberately: a privacy mail client whose site counts
-   its visitors would be arguing against itself. Keep it that way. */
+/* The one third-party script on this site: Webyz visit counting (no cookies; it honours Do Not
+   Track). It is on the website only. The app has no analytics and never contacts this site on its
+   own. The footer and /privacy say exactly this: change them together with this tag. */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full">{children}</body>
+      <body className="min-h-full">
+        {children}
+        <script
+          src="https://api.webyz.io/js/script.js"
+          data-site-id="f86641c6-ce2c-4722-8c82-64b02155bf68"
+          data-endpoint="https://api.webyz.io/api/v1/track"
+          data-outbound-links="true"
+          data-file-downloads="true"
+          data-track-404="true"
+          defer
+        />
+      </body>
     </html>
   );
 }

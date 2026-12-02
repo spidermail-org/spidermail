@@ -22,7 +22,7 @@ export default function Footer() {
             A private mail app for the Mac. Free, under GPL-3.0.
           </p>
           <p className="type-body mt-4 max-w-[34ch] text-[13px] text-ink-tertiary">
-            This site sets no cookies and loads nothing from any other server.
+            The app has no analytics. This website sets no cookies and counts visits with Webyz.
           </p>
         </div>
         {COLUMNS.map((c) => (

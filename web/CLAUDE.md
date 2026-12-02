@@ -13,9 +13,11 @@ npx eslint app components lib
 
 ## Rules that are the product, not style
 
-- **No third-party requests.** No analytics (macroom uses Webyz; this site deliberately does not), no
-  webfonts (system stack only), no CDN, no embeds. The footer says "loads nothing from any other server";
-  keep it true or change it. Check with the browser's network panel after any change.
+- **One third-party request: Webyz analytics** (the script tag in `app/layout.tsx`, added 2026-12-02 at
+  the owner's request; cookieless, honours Do Not Track). It is on the website only: the app has no
+  analytics. Nothing else from another server: no webfonts (system stack only), no CDN, no embeds. The
+  footer and the "This website" section of `/privacy` describe exactly what is loaded and sent; change
+  them with the tag. Check with the browser's network panel after any change.
 - **Claims must be code.** Every privacy and feature sentence maps to something the app does
   (`components/Privacy.tsx` names the sources). Changing the app's behaviour means changing the page.
   The ledger drawing uses the app's real detail strings.
@@ -82,7 +84,7 @@ its last comment), copy the disk image there, set the variable, rebuild.
 
 Because Cloudflare is in front, the "This website" section of `/privacy` names it. Keep Cloudflare
 features that inject scripts or cookies (Web Analytics, Rocket Loader, email obfuscation, bot
-challenges) off, or the footer's "no cookies, nothing from another server" stops being true.
+challenges) off, or the footer's "sets no cookies" and the privacy page's list of what loads stop being true.
 
 ## Releasing
 

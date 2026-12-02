@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   Change the app's behaviour and this page changes with it, like components/Privacy.tsx.
   UPDATED is the date of the last change to the text, not of the last deploy.
 */
-const UPDATED = "1 December 2026";
+const UPDATED = "2 December 2026";
 
 /*
   The contact line as raw HTML, only so it can carry Cloudflare's email_off comments: without them
@@ -230,7 +230,19 @@ export default function PrivacyPolicy() {
 
         <Section id="site" title="This website">
           <p>
-            This site sets no cookies, uses no analytics and loads nothing from any other server. It is served through Cloudflare, a
+            The analytics described here are on this website only. The app has no analytics: it never loads this script,
+            and it contacts this website only when you choose Check for Updates.
+          </p>
+          <p>
+            This site sets no cookies. It counts visits with Webyz, an analytics service: one script is loaded from
+            api.webyz.io, and it sends the page address, the page title, the page you came from, your browser&apos;s
+            language and your screen size, how long the page was visible and how far you scrolled, and it records clicks on
+            links to other sites and on file downloads. Webyz
+            receives your IP address with each request, as any server does. The script stores nothing in your browser
+            and sends nothing when your browser has Do Not Track turned on. Nothing else is loaded from another server.
+          </p>
+          <p>
+            The site is served through Cloudflare, a
             network provider that sits in front of our server, so Cloudflare handles each request too. Like any web server, ours
             keeps ordinary access logs (IP address, time and the file requested), which are used only to keep the
             site running. Downloading the app or checking for updates appears in those logs like any other request.

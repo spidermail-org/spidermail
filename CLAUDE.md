@@ -57,7 +57,7 @@ dev/release.sh
 ```
 
 ## Website
-`web/`: the download page (Next.js 16, set up like macroom's site). Its own rules are in `web/CLAUDE.md`: no third-party requests, every claim maps to app code, only notarized builds are listed (`dev/release.sh` writes `web/public/releases.json`). `/privacy` is the privacy policy (needed for Google's OAuth verification): same rule, every sentence must be true of the code; `NEXT_PUBLIC_CONTACT_EMAIL` adds a contact line.
+`web/`: the download page (Next.js 16, set up like macroom's site). Its own rules are in `web/CLAUDE.md`: no third-party requests except Webyz visit counting on the site (the app has none), every claim maps to app code, only notarized builds are listed (`dev/release.sh` writes `web/public/releases.json`). `/privacy` is the privacy policy (needed for Google's OAuth verification): same rule, every sentence must be true of the code; `NEXT_PUBLIC_CONTACT_EMAIL` adds a contact line.
 
 ## Layout and architecture
 - `SpiderSync`: `IMAPSession` is **our** facade (our own `RemoteFolder`/`RemoteHeader`/`FolderStatus` types). `SwiftMailIMAPSession` (in `SpiderNet`) is the only adapter that touches SwiftMail's IMAP types; nothing else should. `AccountSyncer` (actor, one per account) writes the store: folder list with roles, per-folder sync (UIDVALIDITY reset -> reconcile flags and deletions for the UID window we hold via one flags fetch -> fetch UIDs above our highest, or the newest `initialWindow` on first sync), and on-demand bodies.
