@@ -48,6 +48,9 @@ struct SettingsView: View {
             }
             AgentSettingsSection()
             TerminalSettingsSection()
+            if model.googleSignInAvailable || model.accounts.contains(where: { $0.auth == .google }) {
+                Section("Google account data") { GoogleDataNotice() }
+            }
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)
                 Text("In the message list: j/k next and previous, e archive, # trash, s flag, I/U read/unread, r reply, a reply all, f forward, c compose, / search, z undo.")

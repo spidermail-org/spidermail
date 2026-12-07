@@ -24,10 +24,13 @@ struct AddAccountView: View {
                 }
                 .disabled(working || !model.googleSignInAvailable || !email.contains("@"))
             } footer: {
-                Text(model.googleSignInAvailable
-                     ? "Type your address below first. Your browser opens Google's own sign-in page; spider-mail never sees your Google password. No app password needed."
-                     : "Google sign-in needs a Google client ID in this build (SPIDER_GOOGLE_CLIENT_ID). Gmail works with an app password below.")
-                    .font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.googleSignInAvailable
+                         ? "Type your address below first. Your browser opens Google's own sign-in page; spider-mail never sees your Google password. No app password needed."
+                         : "Google sign-in needs a Google client ID in this build (SPIDER_GOOGLE_CLIENT_ID). Gmail works with an app password below.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if model.googleSignInAvailable { GoogleDataNotice() }
+                }
             }
             Section {
                 Button {
