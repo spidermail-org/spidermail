@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var engineLock: EngineLock?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppAppearance.applyStored()
         // The terminal client may be syncing; two engines would send queued changes twice.
         guard let lock = EngineLock.acquire() else {
             let alert = NSAlert()
@@ -218,6 +219,8 @@ struct SpiderMailApp: App {
         Settings {
             SettingsView().environment(model)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowBackgroundDragBehavior(.enabled)
 
         Window("Network Activity", id: "network") {
             NetworkActivityView().environment(model)

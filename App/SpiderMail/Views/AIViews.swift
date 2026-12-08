@@ -20,13 +20,10 @@ struct AIMenu: View {
                 SettingsLink { Text("Set Up AI…") }
             }
         } label: {
-            Image(systemName: "sparkles").font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(Theme.card, in: .circle)
-                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            ToolIcon(systemImage: "sparkles")
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help(model.aiEnabled ? "AI: summarize or translate (\(model.aiConfig.kind.label))" : "AI is off. Choose a provider in Settings.")
+        .tip(model.aiEnabled ? "AI: summarize or translate" : "AI is off. Turn it on in Settings.", anchor: .trailing)
     }
 }
 
@@ -82,7 +79,40 @@ struct AIRewriteMenu: View {
     @ObservedObject var controller: RichTextController
     @State private var working = false
 
+    /// The four rewrites sit in the open as buttons. Only when the window is too narrow for them
+    /// do they fold back into one sparkle menu. With AI off there is just the (disabled) sparkle.
     var body: some View {
+        Group {
+            if model.aiEnabled {
+                ViewThatFits(in: .horizontal) {
+                    buttons
+                    menu
+                }
+            } else {
+                menu
+            }
+        }
+        .disabled(working || !model.aiEnabled)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 4) {
+            if working { ProgressView().controlSize(.small).frame(width: 18) }
+            else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(Theme.accent).frame(width: 18) }
+            ForEach(MailAI.Style.allCases, id: \.self) { style in
+                Button { Task { await rewrite(style) } } label: {
+                    Text(style.label).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
+                        .padding(.horizontal, 9).frame(height: 24)
+                        .background(Theme.field, in: .rect(cornerRadius: 8))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .tip("Rewrite the selection, or the whole message, with AI. Quoted text is left alone.", anchor: .trailing)
+    }
+
+    private var menu: some View {
         Menu {
             ForEach(MailAI.Style.allCases, id: \.self) { style in
                 Button(style.label) { Task { await rewrite(style) } }
@@ -91,8 +121,7 @@ struct AIRewriteMenu: View {
             if working { ProgressView().controlSize(.small) } else { Image(systemName: "sparkles") }
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .disabled(working || !model.aiEnabled)
-        .help(model.aiEnabled ? "Rewrite with AI (\(model.aiConfig.kind.label))" : "AI is off. Choose a provider in Settings.")
+        .tip(model.aiEnabled ? "Rewrite with AI" : "AI is off. Turn it on in Settings.", anchor: .trailing)
     }
 
     private func rewrite(_ style: MailAI.Style) async {
@@ -100,44 +129,6 @@ struct AIRewriteMenu: View {
         working = true
         defer { working = false }
         if let new = await model.rewrite(text, style: style) { controller.replace(range, with: new) }
-    }
-}
-
-/// Reply suggestions for the reply bar.
-struct ReplySuggestions: View {
-    @Environment(AppModel.self) private var model
-    @Binding var text: String
-    @State private var suggestions: [String] = []
-    @State private var loading = false
-
-    var body: some View {
-        if model.aiEnabled {
-            HStack(spacing: 6) {
-                Button {
-                    Task {
-                        loading = true
-                        suggestions = await model.suggestReplies()
-                        loading = false
-                    }
-                } label: {
-                    if loading { ProgressView().controlSize(.mini) } else { Label("Suggest replies", systemImage: "sparkles") }
-                }
-                .buttonStyle(.plain).font(.caption).foregroundStyle(Theme.accent).disabled(loading)
-                .help("Three short replies to choose from. Nothing is sent until you press Send.")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(suggestions, id: \.self) { s in
-                            Button { text = s; suggestions = [] } label: {
-                                Text(s).lineLimit(1).font(.caption)
-                                    .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Theme.field, in: .capsule)
-                            }
-                            .buttonStyle(.plain).help(s)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

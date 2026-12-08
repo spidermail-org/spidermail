@@ -14,83 +14,178 @@ struct AddAccountView: View {
     @State private var working = false
     @State private var error: String?
 
+    @State private var showServers = false
+
+    private var provider: MailProvider? { model.addAccountProvider }
+    private var showsProviderSignIn: Bool { (provider?.showsGoogle ?? true) || (provider?.showsMicrosoft ?? true) }
+    private var hasAddress: Bool { email.contains("@") }
+    private var canSignIn: Bool { !working && !email.isEmpty && !password.isEmpty && !host.isEmpty && Int(port) != nil }
+
     var body: some View {
-        Form {
-            Section {
-                Button {
-                    Task { await signInWithGoogle() }
-                } label: {
-                    Label("Sign in with Google (Gmail, Google Workspace)", systemImage: "person.badge.key")
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(provider?.title ?? "Add an account").font(.system(size: 17, weight: .semibold))
+                    Text("Spider Mail talks only to your mail provider.")
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary)
                 }
-                .disabled(working || !model.googleSignInAvailable || !email.contains("@"))
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.googleSignInAvailable
-                         ? "Type your address below first. Your browser opens Google's own sign-in page; spider-mail never sees your Google password. No app password needed."
-                         : "Google sign-in needs a Google client ID in this build (SPIDER_GOOGLE_CLIENT_ID). Gmail works with an app password below.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if model.googleSignInAvailable { GoogleDataNotice() }
+                Spacer()
+                if !model.accounts.isEmpty || model.showOnboarding {
+                    RoundIconButton(systemImage: "xmark", help: "Cancel", tipAnchor: .trailing) { model.showAddAccount = false }
+                        .keyboardShortcut(.cancelAction)
                 }
             }
-            Section {
-                Button {
-                    Task { await signInWithMicrosoft() }
-                } label: {
-                    Label("Sign in with Microsoft (Outlook.com, Microsoft 365)", systemImage: "person.badge.key")
+            .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 14)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    labeled("Email address") {
+                        TextField(provider?.placeholder ?? "you@example.com", text: $email)
+                            .textContentType(.emailAddress)
+                            .onChange(of: email) { _, new in applyPreset(for: new) }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        if provider?.showsGoogle ?? true {
+                            providerButton("Continue with Google", detail: "Gmail, Google Workspace",
+                                           available: model.googleSignInAvailable) { Task { await signInWithGoogle() } }
+                        }
+                        if provider?.showsMicrosoft ?? true {
+                            providerButton("Continue with Microsoft", detail: "Outlook.com, Microsoft 365",
+                                           available: model.microsoftSignInAvailable) { Task { await signInWithMicrosoft() } }
+                        }
+                        if showsProviderSignIn { note(providerNote) }
+                    }
+
+                    if showsProviderSignIn { HStack(spacing: 10) {
+                        Rectangle().fill(Theme.cardBorder).frame(height: 1)
+                        Text("or use an app password").font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize()
+                        Rectangle().fill(Theme.cardBorder).frame(height: 1)
+                    } }
+
+                    labeled("App password") {
+                        SecureField("From your provider's security settings", text: $password)
+                            .onSubmit { if canSignIn { Task { await signIn() } } }
+                    }
+                    note(provider?.passwordNote ?? "Gmail, iCloud, Yahoo and Fastmail give app passwords. It is kept in your Keychain.")
+
+                    serverSettings
+
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.system(size: 12.5)).foregroundStyle(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if model.googleSignInAvailable, provider?.showsGoogle ?? true {
+                        GoogleDataNotice()
+                            .padding(12)
+                            .background(Theme.field, in: .rect(cornerRadius: 10))
+                    }
                 }
-                .disabled(working || !model.microsoftSignInAvailable || !email.contains("@"))
-            } footer: {
-                Text(model.microsoftSignInAvailable
-                     ? "Type your address below first. Your browser opens Microsoft's own sign-in page; spider-mail never sees your Microsoft password. Outlook.com: turn on IMAP first in Outlook.com › Settings › Mail › Forwarding and IMAP."
-                     : "Microsoft sign-in needs an app registration ID in this build (SPIDER_MICROSOFT_CLIENT_ID). Other providers work with an app password below.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 22).padding(.bottom, 16)
             }
-            Section {
-                TextField("Email address", text: $email)
-                    .textContentType(.emailAddress)
-                    .onChange(of: email) { _, new in applyPreset(for: new) }
-                SecureField("App password", text: $password)
-            } header: {
-                Text("Add an account")
-            } footer: {
-                Text("Use an app password from your provider (Gmail, iCloud, Yahoo, Fastmail). It is kept in your Keychain; spider-mail talks only to your mail server.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Incoming mail (IMAP)") {
-                TextField("Server", text: $host)
-                TextField("Port", text: $port)
-                Picker("Security", selection: $security) {
-                    Text("TLS").tag(TransportSecurity.implicitTLS)
-                    Text("STARTTLS").tag(TransportSecurity.startTLS)
-                    Text("None (local test server)").tag(TransportSecurity.plainText)
+
+            Rectangle().fill(Theme.cardBorder).frame(height: 1)
+            HStack {
+                if working { ProgressView().controlSize(.small) }
+                Spacer()
+                Button { Task { await signIn() } } label: {
+                    Text(working ? "Signing in…" : "Sign In")
+                        .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 20).frame(height: 34)
+                        .background(canSignIn ? Theme.accent : Theme.accent.opacity(0.35), in: .capsule)
                 }
+                .buttonStyle(.plain)
+                .disabled(!canSignIn)
+                .keyboardShortcut(.defaultAction)
             }
-            Section("Outgoing mail (SMTP)") {
-                TextField("Server", text: $smtpHost)
-                TextField("Port", text: $smtpPort)
-                Picker("Security", selection: $smtpSecurity) {
-                    Text("TLS").tag(TransportSecurity.implicitTLS)
-                    Text("STARTTLS").tag(TransportSecurity.startTLS)
-                    Text("None (local test server)").tag(TransportSecurity.plainText)
+            .padding(.horizontal, 22).padding(.vertical, 14)
+        }
+        .frame(width: 480, height: 620)
+        .background(Theme.card)
+    }
+
+    private var providerNote: String {
+        if !model.googleSignInAvailable && !model.microsoftSignInAvailable {
+            return "This build has no Google or Microsoft sign-in set up. Use an app password below."
+        }
+        if !hasAddress { return "Type your address first. Your browser then opens the provider's own sign-in page; Spider Mail never sees that password." }
+        return "Your browser opens the provider's own sign-in page; Spider Mail never sees that password. Outlook.com: turn on IMAP first in its Settings › Mail › Forwarding and IMAP."
+    }
+
+    private var serverSettings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { withAnimation(.easeOut(duration: 0.15)) { showServers.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(showServers ? 90 : 0))
+                    Text("Server settings").font(.system(size: 12.5, weight: .medium))
+                    Text(host.isEmpty ? "not filled in yet" : host).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
                 }
+                .contentShape(.rect)
             }
-            if let error {
-                Text(error).foregroundStyle(.red).font(.callout)
+            .buttonStyle(.plain)
+            if showServers {
+                serverGroup("Incoming mail (IMAP)", host: $host, port: $port, security: $security)
+                serverGroup("Outgoing mail (SMTP)", host: $smtpHost, port: $smtpPort, security: $smtpSecurity)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 460)
-        .toolbar {
-            if !model.accounts.isEmpty {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { model.showAddAccount = false }
+    }
+
+    private func serverGroup(_ title: String, host: Binding<String>, port: Binding<String>, security: Binding<TransportSecurity>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                field { TextField("Server", text: host) }
+                field { TextField("Port", text: port) }.frame(width: 70)
+                Picker("Security", selection: security) {
+                    Text("TLS").tag(TransportSecurity.implicitTLS)
+                    Text("STARTTLS").tag(TransportSecurity.startTLS)
+                    Text("None (local test)").tag(TransportSecurity.plainText)
                 }
-            }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(working ? "Signing in..." : "Sign In") { Task { await signIn() } }
-                    .disabled(working || email.isEmpty || password.isEmpty || host.isEmpty || Int(port) == nil)
+                .labelsHidden().frame(width: 130)
             }
         }
+    }
+
+    private func labeled(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary)
+            field(content)
+        }
+    }
+
+    private func field(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .textFieldStyle(.plain).font(.system(size: 13.5))
+            .padding(.horizontal, 11).frame(height: 34)
+            .background(Theme.field, in: .rect(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func providerButton(_ title: String, detail: String, available: Bool, action: @escaping () -> Void) -> some View {
+        let enabled = available && hasAddress && !working
+        return Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "person.badge.key").font(.system(size: 14)).foregroundStyle(Theme.accent).frame(width: 22)
+                Text(title).font(.system(size: 13.5, weight: .medium))
+                Text(available ? detail : "not set up in this build").font(.system(size: 12)).foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12).frame(height: 40)
+            .background(Theme.field, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            .opacity(enabled ? 1 : 0.5)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     func signInWithGoogle() async {
@@ -125,6 +220,10 @@ struct AddAccountView: View {
             smtpHost = preset.host
             smtpPort = String(preset.port)
             smtpSecurity = preset.security
+        }
+        // An address we have no servers for: show the fields that must be filled in by hand.
+        if email.contains("@"), email.split(separator: "@").last?.contains(".") == true, ProviderPresets.imap(for: email) == nil {
+            showServers = true
         }
     }
 

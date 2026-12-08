@@ -12,6 +12,17 @@ public enum ComposeFactory {
         OutgoingMessage(from: me, text: signatureBlock(signature))
     }
 
+    /// True for a new message nobody wrote anything in: no recipient, no subject, no attachment,
+    /// not a reply, and no text beyond the signature it started with. Such a draft is not worth
+    /// keeping when its window closes. A reply or forward is never blank: it has content already.
+    public static func isBlank(_ message: OutgoingMessage, signature: String?) -> Bool {
+        guard message.to.isEmpty, message.cc.isEmpty, message.bcc.isEmpty, message.attachments.isEmpty,
+              message.inReplyTo == nil,
+              message.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text == signatureBlock(signature).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The signature under the space you type in, separated by the standard "-- " line
     /// (RFC 3676 4.3), which mail clients recognise and can fold away. Empty when there is none.
     public static func signatureBlock(_ signature: String?) -> String {

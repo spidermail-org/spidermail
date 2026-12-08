@@ -112,6 +112,12 @@ struct ComposeView: View {
         }
         .onDisappear {
             guard !closed else { return }
+            // Opened and closed with nothing written: no empty draft is left behind.
+            if let m = current(), model.isBlankDraft(draftID, m) {
+                closed = true
+                model.deleteDraft(draftID)
+                return
+            }
             Task {
                 await save()
                 model.mirrorDraft(draftID)  // window closed with the draft kept: copy it to the server
@@ -127,8 +133,8 @@ struct ComposeView: View {
             Text(subject.trimmingCharacters(in: .whitespaces).isEmpty ? "New Message" : subject)
                 .font(.system(size: 15, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 8)
-            RoundIconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc) { showBcc.toggle() }
-            RoundIconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
+            RoundIconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc, tipAnchor: .trailing) { showBcc.toggle() }
+            RoundIconButton(systemImage: "trash", help: "Discard draft", tipAnchor: .trailing) { confirmDiscard = true }
         }
         // The traffic lights get their own strip above the title, as in the main window's sidebar.
         .padding(.leading, 18).padding(.trailing, 12).padding(.top, 30).padding(.bottom, 8)
@@ -237,7 +243,7 @@ struct ComposeView: View {
 
     private var actionBar: some View {
         HStack(spacing: 8) {
-            RoundIconButton(systemImage: "paperclip", help: "Attach files") { importing = true }
+            RoundIconButton(systemImage: "paperclip", help: "Attach files", tipAbove: true, tipAnchor: .leading) { importing = true }
             Menu {
                 ForEach(model.templates) { template in
                     Button(template.name) { insert(template) }

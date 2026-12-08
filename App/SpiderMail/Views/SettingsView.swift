@@ -3,19 +3,110 @@ import SpiderAI
 import SpiderSync
 import SwiftUI
 
+/// Settings in the app's own look: the panes of the main window, one section at a time.
+/// The list on the left names every section, so nothing has to be found by scrolling.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("singleKeyShortcuts") private var singleKeyShortcuts = true
+    @AppStorage("settingsPane") private var pane = Pane.general
     @State private var imageSenders: [String] = []
 
-    var body: some View {
-        Form {
-            GeneralSettingsSection()
-            Section("Send From (aliases)") {
-                ForEach(model.accounts) { account in AliasEditor(account: account) }
-                Text("Extra addresses an account can send from, separated by commas, for example: Sales <sales@example.com>. Your mail provider must already allow the account to send as them. Replies go from the address the message was sent to.")
-                    .font(.caption).foregroundStyle(.secondary)
+    enum Pane: String, CaseIterable, Identifiable {
+        case general, sending, privacy, ai, agents, terminal, shortcuts
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .sending: "Sending"
+            case .privacy: "Privacy"
+            case .ai: "AI"
+            case .agents: "Agents"
+            case .terminal: "Terminal"
+            case .shortcuts: "Keys and Search"
             }
+        }
+        var subtitle: String {
+            switch self {
+            case .general: "Appearance, undo time, follow-ups, default mail app"
+            case .sending: "Signatures and extra addresses to send from"
+            case .privacy: "Senders whose images load, and your Google data"
+            case .ai: "Off unless you choose a provider"
+            case .agents: "What AI agents on this Mac may do with your mail"
+            case .terminal: "The spider command"
+            case .shortcuts: "Keyboard shortcuts and search filters"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .sending: "paperplane"
+            case .privacy: "hand.raised"
+            case .ai: "sparkles"
+            case .agents: "cpu"
+            case .terminal: "terminal"
+            case .shortcuts: "keyboard"
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            sidebar
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(pane.title).font(.system(size: 17, weight: .semibold))
+                    Text(pane.subtitle).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 6)
+                Form { content }
+                    .formStyle(.grouped)
+                    .scrollContentBackground(.hidden)
+                    .padding(.horizontal, 4)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .card()
+        }
+        .padding(10)
+        .background(Theme.windowGradient)
+        .ignoresSafeArea()
+        .onAppear { imageSenders = model.imageSenders() }
+        .frame(width: 780, height: 560)
+        .background(ChromelessWindow())
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("SETTINGS").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                .padding(.horizontal, 10).padding(.bottom, 6)
+            ForEach(Pane.allCases) { item in
+                Button { pane = item } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol).font(.system(size: 14.5))
+                            .foregroundStyle(pane == item ? Theme.accent : .secondary)
+                            .frame(width: 22)
+                        Text(item.title).font(.system(size: 13.5, weight: pane == item ? .semibold : .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(pane == item ? Theme.selection : .clear, in: .rect(cornerRadius: 9))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(pane == item ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.top, 46).padding(.bottom, 12)
+        .frame(width: 200)
+        .frame(maxHeight: .infinity)
+        .card(Theme.sidebarCard)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch pane {
+        case .general:
+            GeneralSettingsSection()
+        case .sending:
             Section("Signatures") {
                 if model.accounts.isEmpty {
                     Text("Add an account first.").foregroundStyle(.secondary)
@@ -26,7 +117,12 @@ struct SettingsView: View {
                 Text("Added below where you type in new messages, replies and forwards, after a \"-- \" line. Stored in the encrypted mail database on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            AISettingsSection()
+            Section("Send From (aliases)") {
+                ForEach(model.accounts) { account in AliasEditor(account: account) }
+                Text("Extra addresses an account can send from, separated by commas, for example: Sales <sales@example.com>. Your mail provider must already allow the account to send as them. Replies go from the address the message was sent to.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .privacy:
             Section("Images") {
                 if imageSenders.isEmpty {
                     Text("No senders yet. In a message, open the Images menu and choose Always Load Images.")
@@ -46,11 +142,16 @@ struct SettingsView: View {
                 Text("Their images load automatically only when your mail provider confirms the message is really from them. Tracking pixels are removed either way.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            AgentSettingsSection()
-            TerminalSettingsSection()
             if model.googleSignInAvailable || model.accounts.contains(where: { $0.auth == .google }) {
                 Section("Google account data") { GoogleDataNotice() }
             }
+        case .ai:
+            AISettingsSection()
+        case .agents:
+            AgentSettingsSection()
+        case .terminal:
+            TerminalSettingsSection()
+        case .shortcuts:
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)
                 Text("In the message list: j/k next and previous, e archive, # trash, s flag, I/U read/unread, r reply, a reply all, f forward, c compose, / search, z undo.")
@@ -61,9 +162,43 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
-        .onAppear { imageSenders = model.imageSenders() }
-        .frame(width: 500)
+    }
+}
+
+/// The Settings scene ignores `.windowStyle(.hiddenTitleBar)`, so the window is set up directly:
+/// no title, content under the title bar, like the main window.
+private struct ChromelessWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) { (view as? Probe)?.apply() }
+
+    final class Probe: NSView {
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            apply()
+            // SwiftUI sets the Settings window up again after the view is attached and when it
+            // comes forward, which brought the grey bar back: apply after it, every time.
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didUpdateNotification] {
+                observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.apply() }
+                })
+            }
+        }
+
+        func apply() {
+            guard let window else { return }
+            if window.titleVisibility != .hidden { window.titleVisibility = .hidden }
+            if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+            if !window.styleMask.contains(.fullSizeContentView) { window.styleMask.insert(.fullSizeContentView) }
+            if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
+            if window.toolbar != nil { window.toolbar = nil }
+            if !window.isMovableByWindowBackground { window.isMovableByWindowBackground = true }
+        }
     }
 }
 
@@ -116,7 +251,7 @@ private struct AISettingsSection: View {
 
     var body: some View {
         @Bindable var model = model
-        Section("AI") {
+        Section {
             Picker("Provider", selection: $model.aiConfig.kind) {
                 ForEach(AIProviderKind.allCases) { Text($0.label).tag($0) }
             }
@@ -181,7 +316,7 @@ private struct TerminalSettingsSection: View {
     var command: String { "ln -sf \"\(launcher)\" /usr/local/bin/spider" }
 
     var body: some View {
-        Section("Terminal") {
+        Section {
             Text("Read and answer mail in a terminal window with the spider command. Run this once in Terminal:")
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
@@ -212,7 +347,7 @@ private struct AgentSettingsSection: View {
     var command: String { "claude mcp add spider-mail -- \"\(Bundle.main.executablePath ?? "")\" --mcp" }
 
     var body: some View {
-        Section("Agents (MCP)") {
+        Section {
             Toggle("Let AI agents on this Mac read my mail", isOn: $allowRead)
             Toggle("Also let them archive, trash, flag, mark read and write drafts", isOn: $allowChanges)
                 .disabled(!allowRead)
@@ -252,10 +387,18 @@ private struct AgentSettingsSection: View {
 private struct GeneralSettingsSection: View {
     @AppStorage(AppModel.undoWindowKey) private var undoSeconds = 10.0
     @AppStorage(AppModel.followUpDaysKey) private var followUpDays = 3
+    @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @State private var defaultStatus: String?
 
     var body: some View {
-        Section("General") {
+        Section {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appearance) { _, new in new.apply() }
+        }
+        Section {
             Picker("Undo archive, delete and move for", selection: $undoSeconds) {
                 ForEach([5.0, 10, 30, 60], id: \.self) { Text("\(Int($0)) seconds").tag($0) }
             }

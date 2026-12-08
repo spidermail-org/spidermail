@@ -4,14 +4,14 @@ import SwiftUI
 /// Design tokens for the app. Every colour adapts to dark mode; views use these, never raw values.
 enum Theme {
     static let windowGradient = LinearGradient(
-        colors: [Color(light: 0xF3EEF7, dark: 0x1B1A22), Color(light: 0xE7EEFB, dark: 0x161C26)],
+        colors: [Color(light: 0xF3EEF7, dark: 0x0C0C0C), Color(light: 0xE7EEFB, dark: 0x101010)],
         startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let card = Color(light: 0xFFFFFF, dark: 0x23242A)
-    static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x1F2025)
-    static let cardBorder = Color(light: 0xE4E4EA, dark: 0x34353D)
-    static let selection = Color(light: 0xE6E0FB, dark: 0x322A5C)
-    static let hover = Color(light: 0xEEEEF3, dark: 0x2C2D34)
-    static let field = Color(light: 0xF4F4F6, dark: 0x2A2B31)
+    static let card = Color(light: 0xFFFFFF, dark: 0x191919)
+    static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x141414)
+    static let cardBorder = Color(light: 0xE4E4EA, dark: 0x2B2B2B)
+    static let selection = Color(light: 0xE6E0FB, dark: 0x2D2544)
+    static let hover = Color(light: 0xEEEEF3, dark: 0x242424)
+    static let field = Color(light: 0xF4F4F6, dark: 0x202020)
     /// The icon's violet (design/icon/make-icon.py). Change both together, and web/app/globals.css.
     static let accent = Color(light: 0x6B4EE6, dark: 0x9C82F0)
     static let flag = Color(light: 0xF2A000, dark: 0xFFB524)
@@ -98,6 +98,8 @@ struct RoundIconButton: View {
     let systemImage: String
     let help: String
     var active = false
+    var tipAbove = false
+    var tipAnchor: HorizontalAlignment = .center
     let action: () -> Void
 
     var body: some View {
@@ -110,8 +112,97 @@ struct RoundIconButton: View {
                 .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
-        .help(help)
         .accessibilityLabel(help)
+        .tip(help, above: tipAbove, anchor: tipAnchor)
+    }
+}
+
+/// Our own tooltip. The system one (`.help`) does not appear reliably in this window: the title
+/// bar is hidden and the content runs under it. A small label shows after the pointer rests on
+/// the control, below it by default. VoiceOver reads the same text as the control's hint.
+struct Tip: ViewModifier {
+    let text: String
+    var above = false
+    var anchor: HorizontalAlignment = .center
+    @State private var shown = false
+    @State private var pending: Task<Void, Never>?
+    private static let height: CGFloat = 24
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                pending?.cancel()
+                if inside {
+                    pending = Task {
+                        try? await Task.sleep(for: .milliseconds(550))
+                        if !Task.isCancelled { shown = true }
+                    }
+                } else {
+                    shown = false
+                }
+            }
+            .overlay(alignment: Alignment(horizontal: anchor, vertical: above ? .top : .bottom)) {
+                if shown {
+                    Text(text)
+                        .font(.system(size: 11.5)).foregroundStyle(.primary)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: Self.height)
+                        .background(Theme.card, in: .rect(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        // Pinned to the control's edge by the overlay, then moved its own height
+                        // plus a gap, so it sits clear of the control and never over it.
+                        .offset(y: (Self.height + 6) * (above ? -1 : 1))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .zIndex(shown ? 10 : 0)
+            .animation(.easeOut(duration: 0.12), value: shown)
+            .accessibilityHint(text)
+    }
+}
+
+extension View {
+    /// A tooltip that works in this window. `above` for controls at the bottom of a pane, `anchor`
+    /// `.leading` / `.trailing` for controls near a pane's edge so the label stays inside it.
+    func tip(_ text: String, above: Bool = false, anchor: HorizontalAlignment = .center) -> some View {
+        modifier(Tip(text: text, above: above, anchor: anchor))
+    }
+}
+
+/// One icon inside the reader's tool strip: no circle of its own, a soft highlight on hover or
+/// when active. Buttons and menus in the strip both use it as their face.
+struct ToolIcon: View {
+    let systemImage: String
+    var active = false
+    @State private var hovering = false
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 13, weight: .medium))
+            .frame(width: 32, height: 28)
+            .foregroundStyle(active ? Theme.accent : Color.primary.opacity(0.78))
+            .background(active ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: 8))
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
+    }
+}
+
+/// A button in the tool strip.
+struct ToolButton: View {
+    let systemImage: String
+    let help: String
+    var active = false
+    var tipAbove = false
+    var tipAnchor: HorizontalAlignment = .center
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { ToolIcon(systemImage: systemImage, active: active) }
+            .buttonStyle(.plain).accessibilityLabel(help)
+            .tip(help, above: tipAbove, anchor: tipAnchor)
     }
 }
 
@@ -143,5 +234,31 @@ enum MailDate {
         if let days = cal.dateComponents([.day], from: date, to: .now).day, days < 7 { return date.formatted(.dateTime.weekday(.abbreviated)) }
         if cal.isDate(date, equalTo: .now, toGranularity: .year) { return date.formatted(.dateTime.day().month(.abbreviated)) }
         return date.formatted(date: .numeric, time: .omitted)
+    }
+}
+
+/// Light, dark, or whatever the Mac is set to. Stored in UserDefaults and applied to the whole app.
+enum AppAppearance: String, CaseIterable, Identifiable {
+    case system, light, dark
+    static let key = "appearance"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "Match System"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    @MainActor func apply() {
+        switch self {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    @MainActor static func applyStored() {
+        (UserDefaults.standard.string(forKey: key).flatMap(AppAppearance.init) ?? .system).apply()
     }
 }

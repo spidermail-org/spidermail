@@ -13,7 +13,7 @@ struct ReaderView: View {
             Group {
                 if let message = model.selectedMessage {
                     VStack(spacing: 0) {
-                        header(message)
+                        header(message).zIndex(1)  // its tooltips drop over the message below
                         Divider()
                         if let invite = model.invite {
                             InviteCard(invite: invite).padding(.horizontal, 16).padding(.top, 12)
@@ -47,44 +47,65 @@ struct ReaderView: View {
 
     // MARK: Header
 
+    /// Subject first, then who and when; the actions share one strip on the right.
     func header(_ m: StoredMessage) -> some View {
         HStack(spacing: 12) {
-            Avatar(name: m.fromName, address: m.fromAddress, size: 46,
+            Avatar(name: m.fromName, address: m.fromAddress, size: 40,
                    ring: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(m.accountID)) : nil)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(m.fromName.isEmpty ? m.fromAddress : m.fromName)
-                        .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                        .help(m.fromAddress)
+                    Text(m.subject.isEmpty ? "(no subject)" : m.subject)
+                        .font(.system(size: 16, weight: .semibold)).lineLimit(1).textSelection(.enabled)
                     if m.flagged { Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(Theme.flag) }
                 }
-                Text(m.subject.isEmpty ? "(no subject)" : m.subject)
-                    .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
+                HStack(spacing: 5) {
+                    Text(m.fromName.isEmpty ? m.fromAddress : m.fromName)
+                        .foregroundStyle(.primary.opacity(0.85)).help(m.fromAddress)
+                    Text("·")
+                    Text(metaLine(m))
+                }
+                .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                if model.selectedIsServerDraft {
-                    Button {
-                        Task { if let id = await model.editSelectedDraft() { openWindow(id: "compose", value: id) } }
-                    } label: {
-                        Label("Edit Draft", systemImage: "square.and.pencil")
-                    }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
-                    .help("Continue this draft here (⌥⌘E). Saving replaces the copy on the server.")
+            if model.selectedIsServerDraft {
+                Button {
+                    Task { if let id = await model.editSelectedDraft() { openWindow(id: "compose", value: id) } }
+                } label: {
+                    Label("Edit Draft", systemImage: "square.and.pencil")
                 }
-                RoundIconButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
-                RoundIconButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
-                RoundIconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
-                                active: m.flagged) { model.toggleFlag() }
+                .buttonStyle(.borderedProminent).controlSize(.small)
+                .help("Continue this draft here (⌥⌘E). Saving replaces the copy on the server.")
+            }
+            if model.unsubscribeMethod != nil {
+                Button { confirmUnsubscribe = true } label: {
+                    Label("Unsubscribe", systemImage: "hand.raised")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .padding(.horizontal, 10).frame(height: 34)
+                        .background(Theme.field, in: .rect(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .tip("Stop this mailing list. You confirm first.")
+            }
+            HStack(spacing: 2) {
+                ToolButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
+                ToolButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
+                ToolButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
+                           active: m.flagged) { model.toggleFlag() }
+                ToolButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
+                           help: m.seen ? "Mark as unread (⇧⌘U)" : "Mark as read (⇧⌘U)") { model.toggleRead() }
+                Rectangle().fill(Theme.cardBorder).frame(width: 1, height: 16).padding(.horizontal, 3)
                 SnoozeMenu()
                 AIMenu()
-                RoundIconButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
-                                help: m.seen ? "Mark as unread (⇧⌘U)" : "Mark as read (⇧⌘U)") { model.toggleRead() }
                 moreMenu
             }
+            .padding(3)
+            .background(Theme.field, in: .rect(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 14)
+        .padding(.vertical, 13)
     }
 
     var moreMenu: some View {
@@ -110,13 +131,10 @@ struct ReaderView: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(Theme.card, in: .circle)
-                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            ToolIcon(systemImage: "ellipsis")
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("More")
+        .tip("More actions", anchor: .trailing)
         .confirmationDialog("Unsubscribe from this list?", isPresented: $confirmUnsubscribe) {
             if let method = model.unsubscribeMethod {
                 Button(method.isWebPage ? "Open Unsubscribe Page" : "Unsubscribe") { model.unsubscribe() }
@@ -178,22 +196,23 @@ struct ReaderView: View {
                     MessageWebView(html: html, allowRemote: body.remoteBlocked == 0, inlineImages: model.inlineImages)
                         .background(Color.white)
                 } else {
+                    // Plain text needs no frame: it reads as the page itself.
                     ScrollView {
                         Text(body.text ?? "")
-                            .font(.system(size: 14))
+                            .font(.system(size: 14.5))
+                            .lineSpacing(3)
                             .textSelection(.enabled)
+                            .frame(maxWidth: 720, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
+                            .padding(.horizontal, 6).padding(.vertical, 8)
                     }
                 }
             }
             .clipShape(.rect(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.cardBorder, lineWidth: 1))
+            .overlay { if body.html != nil { RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.cardBorder, lineWidth: 1) } }
             if let id = message.id, let files = model.attachments[id], !files.isEmpty {
                 AttachmentStrip(files: files)
             }
-            Text(metaLine(message))
-                .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
     }
@@ -208,7 +227,7 @@ struct ReaderView: View {
 
     @ViewBuilder
     func privacyChips(_ body: StoredBody) -> some View {
-        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.unsubscribeMethod != nil || model.signInCode != nil {
+        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.signInCode != nil {
             HStack(spacing: 6) {
                 if body.trackersRemoved > 0 {
                     Chip(text: "\(body.trackersRemoved) tracker\(body.trackersRemoved == 1 ? "" : "s") removed",
@@ -219,10 +238,6 @@ struct ReaderView: View {
                         .buttonStyle(.plain).help("Copy the sign-in code to the clipboard")
                 }
                 imagesChip(body)
-                if model.unsubscribeMethod != nil {
-                    Button { confirmUnsubscribe = true } label: { Chip(text: "Unsubscribe", systemImage: "hand.raised") }
-                        .buttonStyle(.plain)
-                }
                 Spacer()
             }
         }
@@ -239,6 +254,8 @@ struct ReplyBar: View {
     @State private var text = ""
     @State private var fromAccount: String?
     @State private var sending = false
+    @State private var suggestions: [String] = []
+    @State private var suggesting = false
     @FocusState private var focused: Bool
 
     var from: String { fromAccount ?? message.accountID }
@@ -247,54 +264,124 @@ struct ReplyBar: View {
         return String(name.split(separator: " ").first ?? Substring(name))
     }
 
+    /// A composer in two rows: the text on top, and under it the tools on the left (attach,
+    /// formatting, reply suggestions) with the sending account and Send on the right.
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ReplySuggestions(text: $text)
-            replyRow
+        VStack(alignment: .leading, spacing: 0) {
+            if !suggestions.isEmpty { suggestionChips }
+            replyField
+            toolRow
         }
+        .contentShape(.rect)
+        .onTapGesture { focused = true }
     }
 
-    var replyRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message \(firstName)", text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 14))
-                .lineLimit(1...6)
-                .focused($focused)
-                .padding(.vertical, 8)
-                .onKeyPress(.return, phases: .down) { press in
-                    guard press.modifiers.contains(.command) else { return .ignored }
-                    Task { await send() }
-                    return .handled
+    /// A text editor, not a text field: a field ends editing on Return, so a reply could never
+    /// have a second line. Return adds a line here and ⌘Return sends. The hidden text sets the
+    /// height (two lines at rest, up to four, then it scrolls) and the editor is laid over it:
+    /// on its own an editor takes all the height it is offered. Longer replies belong in the full
+    /// composer (the Aa button).
+    var replyField: some View {
+        Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
+            .font(.system(size: 14))
+            .lineLimit(2...4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 5)  // the editor's own inset on each side of a line
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("Reply to \(firstName)")
+                        .font(.system(size: 14)).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 5)
+                        .allowsHitTesting(false)
                 }
-            Button { openFullComposer() } label: { Image(systemName: "paperclip") }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Attach files (opens the full composer)")
-            Button { openFullComposer() } label: { Text("Aa").font(.system(size: 13, weight: .semibold)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).help("Open in the full composer")
+            }
+            .overlay {
+                TextEditor(text: $text)
+                    .font(.system(size: 14))
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.never)
+                    .focused($focused)
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.command) else { return .ignored }
+                        Task { await send() }
+                        return .handled
+                    }
+            }
+            .padding(.horizontal, 11).padding(.top, 14).padding(.bottom, 10)
+    }
+
+    /// Suggested replies, shown only after you ask for them. Clicking one fills the field.
+    var suggestionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(suggestions, id: \.self) { s in
+                    Button { text = s; suggestions = []; focused = true } label: {
+                        Text(s).lineLimit(1).font(.system(size: 12.5))
+                            .padding(.horizontal, 11).padding(.vertical, 6)
+                            .background(Theme.selection, in: .rect(cornerRadius: 9))
+                    }
+                    .buttonStyle(.plain).help(s)
+                }
+                Button { suggestions = [] } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Hide suggestions")
+            }
+            .padding(.horizontal, 14)
+        }
+        .padding(.top, 12)
+    }
+
+    var toolRow: some View {
+        HStack(spacing: 2) {
+            ToolButton(systemImage: "paperclip", help: "Attach files (opens the full composer)", tipAbove: true, tipAnchor: .leading) { openFullComposer() }
+            ToolButton(systemImage: "textformat", help: "Formatting (opens the full composer)", tipAbove: true, tipAnchor: .leading) { openFullComposer() }
+            if model.aiEnabled {
+                Button {
+                    Task {
+                        suggesting = true
+                        suggestions = await model.suggestReplies()
+                        suggesting = false
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if suggesting { ProgressView().controlSize(.mini) } else { Image(systemName: "sparkles") }
+                        Text("Suggest")
+                    }
+                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 9).frame(height: 28)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain).disabled(suggesting)
+                .tip("Three short replies to choose from. Nothing is sent until you press Send.", above: true, anchor: .leading)
+            }
+            Spacer(minLength: 8)
             Menu {
                 ForEach(model.accounts) { account in
                     Button(account.email) { fromAccount = account.id }.disabled(!model.canSend(from: account.id))
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Circle().fill(Theme.accountColor(model.accountIndex(from))).frame(width: 8, height: 8)
-                    Text(model.accounts.first { $0.id == from }?.email ?? from).font(.system(size: 12.5)).lineLimit(1)
+                    Circle().fill(Theme.accountColor(model.accountIndex(from))).frame(width: 7, height: 7)
+                    Text(model.accounts.first { $0.id == from }?.email ?? from).font(.system(size: 12)).lineLimit(1)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(Theme.field, in: .capsule)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8).frame(height: 28)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.visible).fixedSize()
-            .help("Send from")
-            Text("⌘↩").font(.caption).foregroundStyle(.secondary)
+            .tip("Send from", above: true)
             Button { Task { await send() } } label: {
-                Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
-                    .background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .circle)
+                HStack(spacing: 6) {
+                    Text("Send").font(.system(size: 13, weight: .semibold))
+                    Text("⌘↩").font(.system(size: 11)).opacity(0.7)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).frame(height: 30)
+                .background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .rect(cornerRadius: 10))
             }
-            .buttonStyle(.plain).disabled(!canSend).help("Send reply (⌘↩)")
+            .buttonStyle(.plain).disabled(!canSend).tip("Send reply (⌘↩)", above: true, anchor: .trailing)
+            .padding(.leading, 4)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.bottom, 10)
     }
 
     var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.canSend(from: from) }
@@ -442,13 +529,10 @@ struct SnoozeMenu: View {
                 Button("\(preset.title) · \(SnoozeMenu.format(date))") { model.snooze(until: date, label: SnoozeMenu.format(date)) }
             }
         } label: {
-            Image(systemName: "clock").font(.system(size: 13, weight: .medium))
-                .frame(width: 34, height: 34)
-                .background(Theme.card, in: .circle)
-                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            ToolIcon(systemImage: "clock")
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Snooze")
+        .tip("Snooze", anchor: .trailing)
     }
 
     static func format(_ date: Date) -> String {

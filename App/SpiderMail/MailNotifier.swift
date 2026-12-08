@@ -56,9 +56,29 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
         let settings = await center.notificationSettings()
         switch settings.authorizationStatus {
         case .authorized, .provisional: return true
-        case .notDetermined: return (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+        case .notDetermined: return (try? await center.requestAuthorization(options: Self.options)) ?? false
         default: return false
         }
+    }
+
+    /// `.badge` is part of the request: once an app has notification settings, macOS shows the
+    /// Dock count only when its "Badge application icon" setting exists and is on.
+    func status() async -> UNAuthorizationStatus { await center.notificationSettings().authorizationStatus }
+
+    /// Asked from the welcome steps. macOS shows its prompt only the first time.
+    func requestPermission() async -> Bool { (try? await center.requestAuthorization(options: Self.options)) ?? false }
+
+    private static let options: UNAuthorizationOptions = [.alert, .sound, .badge]
+
+    /// Permission given by an earlier build did not include the badge. Asking again when already
+    /// allowed shows no prompt; it only adds the missing setting. Returns the state for the debug log.
+    func allowBadgeIfPermitted() async -> String {
+        var settings = await center.notificationSettings()
+        if settings.authorizationStatus == .authorized, settings.badgeSetting == .notSupported {
+            _ = try? await center.requestAuthorization(options: Self.options)
+            settings = await center.notificationSettings()
+        }
+        return "notifications \(settings.authorizationStatus.rawValue), badge setting \(settings.badgeSetting.rawValue)"
     }
 
     // MARK: UNUserNotificationCenterDelegate

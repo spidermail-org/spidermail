@@ -17,7 +17,7 @@ struct RootView: View {
             HStack(spacing: 10) {
                 if !sidebarCollapsed {
                     SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
-                        .frame(width: 280)
+                        .frame(width: 250)
                         .card(Theme.sidebarCard)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
@@ -29,7 +29,11 @@ struct RootView: View {
                     .frame(minWidth: 420, maxWidth: .infinity)
             }
             .padding(10)
+            if model.showOnboarding {
+                OnboardingView().transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.25), value: model.showOnboarding)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, _ in
             // Read and clear it first: with two main windows open, only one of them may answer.
@@ -63,7 +67,7 @@ struct RootView: View {
         } message: {
             Text("They are removed from the server and cannot be recovered.")
         }
-        .sheet(isPresented: $model.showAddAccount) {
+        .sheet(isPresented: $model.showAddAccount, onDismiss: { model.addAccountProvider = nil }) {
             AddAccountView().environment(model)
         }
         .alert(model.updateNotice?.title ?? "", isPresented: Binding(get: { model.updateNotice != nil }, set: { if !$0 { model.updateNotice = nil } })) {
@@ -92,10 +96,20 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Button { compose() } label: {
+                Label("New Message", systemImage: "square.and.pencil")
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 34)
+                    .background(Theme.accent, in: .rect(cornerRadius: 10))
+            }
+            .buttonStyle(.plain).disabled(model.accounts.isEmpty).tip("New message (⌘N)")
+            .padding(.horizontal, 12)
+            .padding(.top, 46)  // room for the traffic lights
+            .padding(.bottom, 6)
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    sectionLabel("Mailboxes")
                     SidebarRow(icon: .symbol("tray.2.fill", Theme.accent), title: "All inboxes",
-                               subtitle: "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s")",
                                count: model.unread[.allInboxes] ?? 0, countIsUnread: true,
                                selected: model.selectedFolder == .allInboxes, prominent: true) {
                         model.selectedFolder = .allInboxes
@@ -116,7 +130,7 @@ struct SidebarView: View {
                         }
                         .help("You wrote last and nobody has answered for \(model.followUpDays) days or more (change the days in Settings)")
                     }
-                    Divider().padding(.vertical, 8).padding(.horizontal, 12)
+                    sectionLabel("Accounts")
                     ForEach(model.accounts) { account in accountBlock(account) }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {
                         model.showAddAccount = true
@@ -125,25 +139,31 @@ struct SidebarView: View {
                     if !model.drafts.isEmpty { draftsBlock }
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 44)  // room for the traffic lights
+                .padding(.bottom, 8)
             }
             Divider()
-            HStack {
-                Button(action: collapse) {
-                    Image(systemName: "chevron.left.2").frame(width: 30, height: 30)
-                        .background(Theme.card, in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            HStack(spacing: 8) {
+                SettingsLink {
+                    Image(systemName: "gearshape").font(.system(size: 13, weight: .medium))
+                        .frame(width: 34, height: 34)
+                        .foregroundStyle(Color.primary.opacity(0.75))
+                        .background(Theme.card, in: .circle)
+                        .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
                 }
-                .buttonStyle(.plain).help("Hide sidebar")
+                .buttonStyle(.plain).accessibilityLabel("Settings").tip("Settings (⌘,)", above: true, anchor: .leading)
                 Spacer()
-                Button { compose() } label: {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 36, height: 36).background(Theme.accent, in: .circle)
-                }
-                .buttonStyle(.plain).help("New message (⌘N)").disabled(model.accounts.isEmpty)
+                RoundIconButton(systemImage: "sidebar.left", help: "Hide sidebar", tipAbove: true, tipAnchor: .trailing, action: collapse)
             }
-            .padding(12)
+            .padding(.horizontal, 12).padding(.vertical, 10)
         }
+    }
+
+    /// A small heading over a group of rows, aligned with the rows' icons.
+    func sectionLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 10.5, weight: .semibold)).kerning(0.6)
+            .foregroundStyle(.secondary)
+            .padding(.leading, 10).padding(.top, 14).padding(.bottom, 4)
     }
 
     func compose() {
@@ -174,14 +194,14 @@ struct SidebarView: View {
                            count: model.unread[ref] ?? 0, countIsUnread: true, selected: model.selectedFolder == ref, compact: true) {
                     model.selectedFolder = ref
                 }
-                .padding(.leading, 28)
+                .padding(.leading, 22)
             }
         }
     }
 
     var scheduledBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Scheduled").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 12)
+            sectionLabel("Scheduled")
             ForEach(model.scheduled) { item in
                 SidebarRow(icon: .symbol("clock.arrow.circlepath", .secondary), title: item.subject,
                            subtitle: item.at.formatted(date: .abbreviated, time: .shortened), selected: false, compact: true) {
@@ -194,7 +214,7 @@ struct SidebarView: View {
 
     var draftsBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Drafts on this Mac").font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.top, 12)
+            sectionLabel("Drafts on this Mac")
             ForEach(model.drafts) { draft in
                 SidebarRow(icon: .symbol(draft.note == nil ? "doc.text" : "exclamationmark.triangle", .secondary),
                            title: draft.subject, selected: false, compact: true) {
@@ -251,16 +271,16 @@ struct SidebarRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 12) {
-            iconView.frame(width: compact ? 20 : 36)
+        HStack(spacing: 10) {
+            iconView.frame(width: compact ? 20 : 26)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: compact ? 13 : 14, weight: prominent ? .semibold : .medium))
+                Text(title).font(.system(size: compact ? 13 : 13.5, weight: prominent ? .semibold : .medium))
                     .foregroundStyle(titleColor).lineLimit(1)
                 if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 4)
             if count > 0 {
-                Text("\(count)").font(.system(size: 13, weight: countIsUnread ? .semibold : .regular))
+                Text("\(count)").font(.system(size: 12.5, weight: countIsUnread ? .semibold : .regular))
                     .foregroundStyle(countIsUnread ? Theme.accent : .secondary)
                     .monospacedDigit()
             }
@@ -274,9 +294,9 @@ struct SidebarRow: View {
                 .help(disclosure == .open ? "Hide folders" : "Show folders")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, compact ? 5 : (subtitle == nil ? 9 : 7))
-        .background(selected ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: Theme.rowRadius))
+        .padding(.horizontal, 10)
+        .padding(.vertical, compact ? 5 : (subtitle == nil ? 7 : 6))
+        .background(selected ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: 9))
         .contentShape(.rect)
         .onTapGesture(perform: action)
         .onHover { hovering = $0 }
@@ -289,17 +309,17 @@ struct SidebarRow: View {
     var iconView: some View {
         switch icon {
         case .symbol(let name, let color):
-            Image(systemName: name).font(.system(size: compact ? 13 : 17)).foregroundStyle(color)
+            Image(systemName: name).font(.system(size: compact ? 13 : 14.5)).foregroundStyle(color)
         case .account(let account, let color):
             ZStack {
                 Circle().fill(color)
                 Text(String((account.displayName == account.email ? account.email : account.displayName).prefix(1)).uppercased())
-                    .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.white)
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 26, height: 26)
         case .addAccount:
             Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 34, height: 34)
+                .frame(width: 26, height: 26)
                 .overlay(Circle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(.secondary))
         }
     }

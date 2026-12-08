@@ -146,13 +146,19 @@ struct MessageListView: View {
     func tabButton(_ tab: MailCategory?, _ title: String, _ count: Int) -> some View {
         let selected = model.inboxTab == tab
         return Button { model.inboxTab = tab } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Text(title).fontWeight(selected ? .semibold : .regular)
-                if count > 0 { Text("\(count)").foregroundStyle(Theme.accent) }
+                    .foregroundStyle(selected ? Theme.accent : Color.primary.opacity(0.8))
+                if count > 0 {
+                    Text("\(count)").font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(selected ? Color.white : Theme.accent)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(selected ? Theme.accent : Theme.selection, in: .capsule)
+                }
             }
-            .font(.system(size: 13.5))
+            .font(.system(size: 13))
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(selected ? Theme.field : .clear, in: .rect(cornerRadius: 8))
+            .background(selected ? Theme.selection : .clear, in: .rect(cornerRadius: 8))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

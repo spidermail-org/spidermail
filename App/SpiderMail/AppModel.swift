@@ -90,6 +90,16 @@ final class AppModel {
     private(set) var status = ""
     private(set) var lastError: String?
     var showAddAccount = false
+    /// First launch: the welcome steps cover the main window until the first account is added.
+    var showOnboarding = false
+    /// The provider picked there; the add-account sheet words itself for it. Nil = no choice made.
+    var addAccountProvider: MailProvider?
+    static let onboardedKey = "onboardingDone"
+
+    func finishOnboarding() {
+        UserDefaults.standard.set(true, forKey: Self.onboardedKey)
+        showOnboarding = false
+    }
     /// Set by the sidebar to ask for confirmation before removing an account.
     var accountToRemove: AccountConfig?
 
@@ -147,9 +157,13 @@ final class AppModel {
         accounts = AccountRegistry.load()
         guard !accounts.isEmpty else {
             debugLog("start: no saved accounts, showing sign-in")
-            showAddAccount = true
+            // The welcome steps once; after that (all accounts removed) just the sign-in sheet.
+            if UserDefaults.standard.bool(forKey: Self.onboardedKey) || headless { showAddAccount = true } else { showOnboarding = true }
             return
         }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SPIDER_DEV_ONBOARDING"] != nil { showOnboarding = true }
+        #endif
         let tasks = accounts.filter { runtimes[$0.id] == nil }.map(startConnecting)
         for task in tasks { await task.value }
         reloadDrafts()
@@ -881,10 +895,20 @@ final class AppModel {
 
     /// Dock badge: unread conversations in Primary, the same number the Primary tab shows.
     /// Updates and Promos do not count, so newsletters cannot keep the badge up.
+    @ObservationIgnored private var lastBadge = -1
+    @ObservationIgnored private var checkedBadgeSetting = false
     private func updateDockBadge() {
         guard !headless else { return }
         let primary = (try? store?.unreadConversationsByCategory(inFolders: inboxFolders)[.primary]) ?? 0
         NSApp.dockTile.badgeLabel = primary > 0 ? "\(primary)" : nil
+        if primary != lastBadge {
+            lastBadge = primary
+            debugLog("dock badge \(primary)")
+            if !checkedBadgeSetting {
+                checkedBadgeSetting = true
+                Task { let state = await MailNotifier.shared.allowBadgeIfPermitted(); debugLog(state) }
+            }
+        }
     }
 
     // MARK: Snooze
@@ -1991,6 +2015,13 @@ final class AppModel {
 
     /// The account a draft belongs to (drafts are stored per account).
     private func draftAccount(_ draftID: Int64) -> String? { try? store?.draft(id: draftID)?.accountID }
+
+    /// A new message nobody wrote anything in (see `ComposeFactory.isBlank`): closing its window
+    /// discards it instead of leaving an empty draft behind.
+    func isBlankDraft(_ draftID: Int64, _ message: OutgoingMessage) -> Bool {
+        guard let account = draftAccount(draftID) else { return false }
+        return ComposeFactory.isBlank(message, signature: signature(for: account))
+    }
 
     func canSend(draftID: Int64) -> Bool { draftAccount(draftID).flatMap(config)?.smtp != nil }
     func sendingAccountEmail(draftID: Int64) -> String? { draftAccount(draftID).flatMap(config)?.email }
