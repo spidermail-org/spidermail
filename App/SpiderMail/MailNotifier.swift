@@ -26,7 +26,7 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
             let senders = Array(NSOrderedSet(array: messages.map(Self.sender))) as? [String] ?? []
             content.body = "From " + ListFormatter.localizedString(byJoining: Array(senders.prefix(3)) + (senders.count > 3 ? ["others"] : []))
             if let accountLabel { content.subtitle = accountLabel }
-            content.sound = .default
+            content.sound = Self.sound()
             content.threadIdentifier = accountLabel ?? "mail"
             try? await center.add(UNNotificationRequest(identifier: "summary-\(UUID().uuidString)", content: content, trigger: nil))
             return
@@ -37,10 +37,60 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = Self.sender(message)
             content.body = message.subject.isEmpty ? "(no subject)" : message.subject
             if let accountLabel { content.subtitle = accountLabel }
-            content.sound = .default
+            content.sound = Self.sound()
             content.threadIdentifier = message.threadID ?? "mail-\(id)"
             content.userInfo = ["messageRowID": id]
             try? await center.add(UNNotificationRequest(identifier: Self.identifier(id), content: content, trigger: nil))
+        }
+    }
+
+    // MARK: Sound
+
+    /// UserDefaults key: "default" (the macOS sound), "none", or a system sound's name ("Glass").
+    static let soundKey = "notificationSound"
+
+    /// The sounds macOS ships in /System/Library/Sounds, by name.
+    static var systemSounds: [String] {
+        let dir = URL(fileURLWithPath: "/System/Library/Sounds")
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "aiff" }.map { $0.deletingPathExtension().lastPathComponent }.sorted()
+    }
+
+    /// The sound for the next notification. A named sound must be in the app container's
+    /// Library/Sounds (where macOS looks for notification sounds), so it is copied there first.
+    static func sound() -> UNNotificationSound? {
+        let choice = UserDefaults.standard.string(forKey: soundKey) ?? "default"
+        switch choice {
+        case "default": return .default
+        case "none": return nil
+        default:
+            guard let file = installSound(choice) else { return .default }
+            return UNNotificationSound(named: UNNotificationSoundName(file))
+        }
+    }
+
+    /// Copies /System/Library/Sounds/<name>.aiff into the container's Library/Sounds once.
+    /// Returns the file name, or nil when there is no such system sound.
+    @discardableResult
+    static func installSound(_ name: String) -> String? {
+        guard systemSounds.contains(name),
+              let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else { return nil }
+        let file = "\(name).aiff"
+        let dir = library.appendingPathComponent("Sounds", isDirectory: true)
+        let target = dir.appendingPathComponent(file)
+        if !FileManager.default.fileExists(atPath: target.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: URL(fileURLWithPath: "/System/Library/Sounds/\(file)"), to: target)
+        }
+        return FileManager.default.fileExists(atPath: target.path) ? file : nil
+    }
+
+    /// Plays the choice once, when it is picked in Settings.
+    static func preview(_ choice: String) {
+        switch choice {
+        case "none": return
+        case "default": NSSound.beep()
+        default: NSSound(named: NSSound.Name(choice))?.play()
         }
     }
 

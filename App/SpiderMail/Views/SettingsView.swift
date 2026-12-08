@@ -396,6 +396,7 @@ private struct GeneralSettingsSection: View {
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @State private var defaultStatus: String?
     @State private var notifications: UNAuthorizationStatus = .notDetermined
+    @AppStorage(MailNotifier.soundKey) private var notificationSound = "default"
 
     var body: some View {
         Section {
@@ -424,6 +425,16 @@ private struct GeneralSettingsSection: View {
                     Text("On").foregroundStyle(.secondary)
                     Button("Open System Settings") { BrowserHandoff.openNotificationSettings() }
                 }
+            }
+            Picker("Sound", selection: $notificationSound) {
+                Text("macOS Default").tag("default")
+                Text("None").tag("none")
+                Divider()
+                ForEach(MailNotifier.systemSounds, id: \.self) { Text($0).tag($0) }
+            }
+            .onChange(of: notificationSound) { _, new in
+                if new != "default", new != "none" { MailNotifier.installSound(new) }
+                MailNotifier.preview(new)
             }
             Text(notifications == .denied
                  ? "macOS has notifications turned off for Spider Mail. Turn on Allow notifications in System Settings; the Dock count needs it too."
