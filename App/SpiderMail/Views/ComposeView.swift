@@ -53,11 +53,12 @@ struct ComposeView: View {
         !sending && model.canSend(draftID: draftID) && !MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty
     }
 
-    /// Same look as the main window: one flat surface, hidden title bar, borderless fields with
-    /// hairlines, borderless icon buttons, and the accent Send button in a bar below a hairline.
+    /// Same look as the main window: the translucent backdrop with one raised sheet on it, hidden
+    /// title bar, borderless fields with hairlines, borderless icon buttons, and the accent Send
+    /// button in a bar below a hairline.
     var body: some View {
         ZStack {
-            Theme.card.ignoresSafeArea()
+            WindowBackdrop()
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     header
@@ -78,6 +79,8 @@ struct ComposeView: View {
                 Hairline()
                 actionBar
             }
+            .sheetSurface()
+            .padding(.horizontal, 8).padding(.bottom, 8).padding(.top, 28)  // the strip above is for the traffic lights
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 560, minHeight: 460)
@@ -130,7 +133,7 @@ struct ComposeView: View {
             IconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
         }
         // The traffic lights get their own strip above the title, as in the main window's sidebar.
-        .padding(.leading, 18).padding(.trailing, 12).padding(.top, 30).padding(.bottom, 8)
+        .padding(.leading, 18).padding(.trailing, 12).padding(.top, 12).padding(.bottom, 8)
     }
 
     private var fields: some View {

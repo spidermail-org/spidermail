@@ -106,13 +106,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.selection = selectionBefore
             FileHandle.standardError.write(Data("[spider-mail] snapshot state: tabs=\(model.tabCounts.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) toReply=\(model.unread[.toReply] ?? -1)\n".utf8))
             // The thread lives in a lazy scroll view: render its entries directly as well.
-            let bubbles = VStack(alignment: .leading, spacing: 0) {
+            let bubbles = VStack(alignment: .leading, spacing: 10) {
                 ForEach(model.conversation, id: \.id) { m in
-                    ThreadEntry(message: m, stored: m.id.flatMap { model.conversationBodies[$0] }, mine: model.isMine(m),
-                                isFirst: m.id == model.conversation.first?.id, isLast: m.id == model.conversation.last?.id)
+                    ThreadEntry(message: m, stored: m.id.flatMap { model.conversationBodies[$0] }, mine: model.isMine(m))
                 }
             }
-            .padding(18).frame(width: 760).pane().environment(model)
+            .padding(16).frame(width: 760).pane().environment(model)
             for scheme in [ColorScheme.light, .dark] {
                 let renderer = ImageRenderer(content: bubbles.environment(\.colorScheme, scheme))
                 renderer.scale = 2
@@ -142,8 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {}
                 }
-                .padding(8).frame(width: 250).frame(maxHeight: .infinity, alignment: .top).pane(Theme.sidebarCard)
-                Hairline(vertical: true)
+                .padding(8).frame(width: 244).frame(maxHeight: .infinity, alignment: .top).pane(Theme.window)
                 VStack(spacing: 2) {
                     // Conversations with several messages first, so the count badge is visible.
                     let rows = model.messages.sorted { (model.conversationInfo[$0.id ?? 0]?.count ?? 1) > (model.conversationInfo[$1.id ?? 0]?.count ?? 1) }

@@ -3,8 +3,12 @@ import SwiftUI
 
 /// Design tokens for the app. Every colour adapts to dark mode; views use these, never raw values.
 enum Theme {
-    /// The window is one flat surface: panes sit edge to edge, split by hairlines.
-    static let window = Color(light: 0xFFFFFF, dark: 0x1E1F24)
+    /// Fallback colour under the translucent window backdrop (`WindowBackdrop`).
+    static let window = Color(light: 0xF1EEF8, dark: 0x1B1A22)
+    /// A message block in a conversation: neutral for others, a violet tint for yours.
+    static let block = Color(light: 0xF5F5F8, dark: 0x2A2B32)
+    static let blockMine = Color(light: 0xEFEAFD, dark: 0x2E2850)
+    static let sheetRadius: CGFloat = 12
     static let card = Color(light: 0xFFFFFF, dark: 0x23242A)
     static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x1F2025)
     static let cardBorder = Color(light: 0xE4E4EA, dark: 0x34353D)
@@ -16,8 +20,8 @@ enum Theme {
     static let flag = Color(light: 0xF2A000, dark: 0xFFB524)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
 
-    /// One small radius for rows, fields and buttons. Nothing in the app is a pill or a floating card.
-    static let rowRadius: CGFloat = 6
+    /// One radius for rows, fields and buttons. Nothing in the app is a pill.
+    static let rowRadius: CGFloat = 8
 
     /// One colour per account, in account order.
     static let accountColors: [Color] = [
@@ -48,9 +52,43 @@ extension Color {
     }
 }
 
-/// A flat pane: a fill and nothing else. Panes are separated by `Hairline`, never by gaps or shadows.
 extension View {
+    /// A flat pane: a fill and nothing else. Panes inside the sheet are separated by `Hairline`.
     func pane(_ fill: Color = Theme.card) -> some View { background(fill) }
+
+    /// The one raised surface of a window: the working area (list and reader, or a whole compose
+    /// window) sits on it, above the translucent backdrop.
+    func sheetSurface() -> some View {
+        background(Theme.card)
+            .clipShape(.rect(cornerRadius: Theme.sheetRadius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.sheetRadius).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            .compositingGroup()  // one shadow for the sheet, not one per control inside it
+            .shadow(color: .black.opacity(0.10), radius: 12, y: 2)
+    }
+}
+
+/// The window's own background: the Mac's translucent sidebar material with a breath of the
+/// accent, so the sidebar sits directly on the window and the desktop shows through softly.
+struct WindowBackdrop: View {
+    var body: some View {
+        ZStack {
+            Theme.window
+            VisualEffect()
+            Theme.accent.opacity(0.05)
+        }
+        .ignoresSafeArea()
+    }
+
+    private struct VisualEffect: NSViewRepresentable {
+        func makeNSView(context: Context) -> NSVisualEffectView {
+            let view = NSVisualEffectView()
+            view.material = .sidebar
+            view.blendingMode = .behindWindow
+            view.state = .followsWindowActiveState
+            return view
+        }
+        func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    }
 }
 
 /// The one-point rule between panes and bars.
