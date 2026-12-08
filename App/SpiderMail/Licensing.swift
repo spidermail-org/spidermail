@@ -11,6 +11,11 @@ enum Licensing {
     /// Build setting SPIDER_LICENSE_PUBLIC_KEY (64 hex digits) -> Info.plist. Empty = this build
     /// needs no licence (your own build from source, debug builds).
     static var publicKeyHex: String? {
+        #if DEBUG
+        // Local payment testing: keys made by the site running on this Mac are signed with its own
+        // test key, not the server's. Debug builds only.
+        if let dev = ProcessInfo.processInfo.environment["SPIDER_DEV_LICENSE_PUBLIC_KEY"], !dev.isEmpty { return dev }
+        #endif
         let v = (Bundle.main.object(forInfoDictionaryKey: "SpiderLicensePublicKey") as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
         return v.isEmpty || v.hasPrefix("$(") ? nil : v
     }

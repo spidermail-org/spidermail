@@ -60,6 +60,12 @@ before changing `lib/paddle.ts` or `components/BuyButton.tsx`.
   `node scripts/make-license-keypair.mjs >> .env.local` (it refuses to print the private half on
   screen); the public half goes into the app's `App/Signing.xcconfig`. Losing the private key means
   no new keys; replacing it invalidates every key sold.
+- **Sandbox is tested on this Mac only; the server gets live values only.** Local `web/.env.local`:
+  `PADDLE_ENV=sandbox`, the sandbox `PRICING_TIERS` (in `deploy/payments.env.example`), sandbox
+  client token and API key, `SALES_FILE=.data/sales.json` (gitignored) and its own test
+  `LICENSE_PRIVATE_KEY`. No webhook secret is needed locally: `/api/license` counts the sale too.
+  The debug app accepts those test keys with `SPIDER_DEV_LICENSE_PUBLIC_KEY=<public half>`. Never
+  point a sandbox webhook at spidermail.app.
 - Unset or malformed settings fail closed: `/pricing` says prices are not set, or that buying is not
   open, and `/api/license` answers "unavailable".
 - Not verified yet: a real sandbox purchase end to end, the cookies Paddle's checkout sets, and
