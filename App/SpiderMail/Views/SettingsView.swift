@@ -2,6 +2,7 @@ import AppKit
 import SpiderAI
 import SpiderSync
 import SwiftUI
+import UserNotifications
 
 /// Settings in the app's own look: the panes of the main window, one section at a time.
 /// The list on the left names every section, so nothing has to be found by scrolling.
@@ -28,7 +29,7 @@ struct SettingsView: View {
         }
         var subtitle: String {
             switch self {
-            case .general: "Appearance, undo time, follow-ups, default mail app"
+            case .general: "Appearance, notifications, undo time, follow-ups, default mail app"
             case .sending: "Signatures and extra addresses to send from"
             case .privacy: "Senders whose images load, and your Google data"
             case .ai: "Off unless you choose a provider"
@@ -394,6 +395,7 @@ private struct GeneralSettingsSection: View {
     @AppStorage(AppModel.followUpDaysKey) private var followUpDays = 3
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @State private var defaultStatus: String?
+    @State private var notifications: UNAuthorizationStatus = .notDetermined
 
     var body: some View {
         Section {
@@ -402,6 +404,39 @@ private struct GeneralSettingsSection: View {
             }
             .pickerStyle(.segmented)
             .onChange(of: appearance) { _, new in new.apply() }
+        }
+        Section {
+            HStack {
+                Text("Notifications")
+                Spacer()
+                switch notifications {
+                case .notDetermined:
+                    Button("Allow Notifications") {
+                        Task {
+                            _ = await MailNotifier.shared.requestPermission()
+                            notifications = await MailNotifier.shared.status()
+                        }
+                    }
+                case .denied:
+                    Text("Off").foregroundStyle(.secondary)
+                    Button("Open System Settings") { BrowserHandoff.openNotificationSettings() }
+                default:
+                    Text("On").foregroundStyle(.secondary)
+                    Button("Open System Settings") { BrowserHandoff.openNotificationSettings() }
+                }
+            }
+            Text(notifications == .denied
+                 ? "macOS has notifications turned off for Spider Mail. Turn on Allow notifications in System Settings; the Dock count needs it too."
+                 : "Only for unread mail from people, never newsletters or receipts. A notification shows the sender and subject, not the message text. The Dock icon counts unread conversations from people.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .task { notifications = await MailNotifier.shared.status() }
+        // The answer is given in System Settings, outside the app: read it again on return.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                _ = await MailNotifier.shared.allowBadgeIfPermitted()
+                notifications = await MailNotifier.shared.status()
+            }
         }
         Section {
             Picker("Undo archive, delete and move for", selection: $undoSeconds) {

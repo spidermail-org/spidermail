@@ -74,6 +74,13 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// allowed shows no prompt; it only adds the missing setting. Returns the state for the debug log.
     func allowBadgeIfPermitted() async -> String {
         var settings = await center.notificationSettings()
+        #if DEBUG
+        // Diagnosis: ask macOS anyway and print what it answers (it says why when it refuses).
+        if ProcessInfo.processInfo.environment["SPIDER_DEV_NOTIFY_ASK"] == "1" {
+            do { FileHandle.standardError.write(Data("[spider-mail] ask: granted \(try await center.requestAuthorization(options: Self.options))\n".utf8)) }
+            catch { FileHandle.standardError.write(Data("[spider-mail] ask: error \(error)\n".utf8)) }
+        }
+        #endif
         if settings.authorizationStatus == .authorized, settings.badgeSetting == .notSupported {
             _ = try? await center.requestAuthorization(options: Self.options)
             settings = await center.notificationSettings()

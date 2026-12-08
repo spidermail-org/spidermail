@@ -32,7 +32,7 @@ hdiutil create -quiet -volname "$VOLNAME" -srcfolder "$STAGE" -fs HFS+ -format U
 MOUNTED=$(hdiutil attach -readwrite -noverify -noautoopen "$RW" | sed -n 's|.*\(/Volumes/.*\)$|\1|p' | head -1)
 [[ -n "$MOUNTED" ]] || { print "make-dmg: could not mount the image" >&2; exit 1; }
 
-# Positions are icon centres in the 660 x 400 window, matching design/dmg/make-background.py.
+# Positions are icon centres in the 660 x 320 window, matching design/dmg/make-background.py.
 if osascript <<OSA
 tell application "Finder"
   tell disk "$VOLNAME"
@@ -40,14 +40,14 @@ tell application "Finder"
     set current view of container window to icon view
     set toolbar visible of container window to false
     set statusbar visible of container window to false
-    set bounds of container window to {200, 140, 860, 568}
+    set bounds of container window to {200, 140, 860, 488}
     set opts to icon view options of container window
     set arrangement of opts to not arranged
-    set icon size of opts to 120
+    set icon size of opts to 112
     set text size of opts to 13
     set background picture of opts to file ".background:background.tiff"
-    set position of item "${APP:t}" of container window to {170, 180}
-    set position of item "Applications" of container window to {490, 180}
+    set position of item "${APP:t}" of container window to {175, 135}
+    set position of item "Applications" of container window to {485, 135}
     close
     open
     update without registering applications
