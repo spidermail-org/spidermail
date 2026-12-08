@@ -96,6 +96,19 @@ final class AppModel {
     var addAccountProvider: MailProvider?
     static let onboardedKey = "onboardingDone"
 
+    /// Trial, licensed, or expired (`Licensing`). Expired: accounts are not connected and the
+    /// window shows the trial-ended screen; stored mail is left alone.
+    private(set) var license: License.State = .notRequired
+
+    /// Checks and saves a pasted key. When it unlocks an expired trial, start-up continues.
+    func useLicense(_ key: String) async -> Bool {
+        guard await Licensing.save(key: key) else { return false }
+        let wasExpired = license == .expired
+        license = await Licensing.currentState()
+        if wasExpired, license != .expired { await start() }
+        return true
+    }
+
     func finishOnboarding() {
         UserDefaults.standard.set(true, forKey: Self.onboardedKey)
         showOnboarding = false
@@ -147,6 +160,12 @@ final class AppModel {
             try await prepareStore()
         } catch {
             report(error)
+            return
+        }
+        license = await Licensing.currentState()
+        if license == .expired {
+            debugLog("start: trial ended, not connecting")
+            started = false  // a key entered later runs start-up again
             return
         }
         #if DEBUG

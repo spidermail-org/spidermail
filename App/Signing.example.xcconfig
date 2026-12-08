@@ -10,3 +10,7 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 
 // Optional: the website's host name, for "Check for Updates" (host only: "//" starts a comment here).
 // SPIDER_SITE_HOST = spidermail.example
+
+// Licence check. The public half (64 hex digits) of the key pair made by web/scripts/make-license-keypair.mjs.
+// Leave unset for a build that needs no licence (your own build, debug builds).
+// SPIDER_LICENSE_PUBLIC_KEY = 0000000000000000000000000000000000000000000000000000000000000000

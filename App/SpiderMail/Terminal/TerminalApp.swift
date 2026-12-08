@@ -34,7 +34,14 @@ enum TerminalApp {
         let model = AppModel()
         model.headless = true
         let ui = TerminalUI(model: model)
-        Task { await model.start() }
+        Task {
+            await model.start()
+            if model.license == .expired {
+                // The terminal is in raw mode: \r\n, and the launcher script restores it on exit.
+                FileHandle.standardOutput.write(Data("The Spider Mail free trial has ended. Open the app to enter a licence key.\r\n".utf8))
+                exit(1)
+            }
+        }
         withExtendedLifetime(lock) {}
         Self.lock = lock
 

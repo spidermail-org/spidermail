@@ -32,6 +32,9 @@ struct RootView: View {
             if model.showOnboarding {
                 OnboardingView().transition(.opacity)
             }
+            if model.license == .expired {
+                PaywallView().transition(.opacity)
+            }
         }
         .animation(.easeOut(duration: 0.25), value: model.showOnboarding)
         .ignoresSafeArea(.container, edges: .top)
@@ -140,6 +143,9 @@ struct SidebarView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
+            }
+            if case .trial(let days) = model.license {
+                TrialChip(daysLeft: days).padding(.horizontal, 10).padding(.bottom, 8)
             }
             Divider()
             HStack(spacing: 8) {

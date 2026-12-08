@@ -12,7 +12,7 @@ struct SettingsView: View {
     @State private var imageSenders: [String] = []
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, sending, privacy, ai, agents, terminal, shortcuts
+        case general, sending, privacy, ai, agents, terminal, shortcuts, license
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -23,6 +23,7 @@ struct SettingsView: View {
             case .agents: "Agents"
             case .terminal: "Terminal"
             case .shortcuts: "Keys and Search"
+            case .license: "Licence"
             }
         }
         var subtitle: String {
@@ -34,6 +35,7 @@ struct SettingsView: View {
             case .agents: "What AI agents on this Mac may do with your mail"
             case .terminal: "The spider command"
             case .shortcuts: "Keyboard shortcuts and search filters"
+            case .license: "Your trial or licence key"
             }
         }
         var symbol: String {
@@ -45,6 +47,7 @@ struct SettingsView: View {
             case .agents: "cpu"
             case .terminal: "terminal"
             case .shortcuts: "keyboard"
+            case .license: "key"
             }
         }
     }
@@ -151,6 +154,8 @@ struct SettingsView: View {
             AgentSettingsSection()
         case .terminal:
             TerminalSettingsSection()
+        case .license:
+            LicenseSettingsSection()
         case .shortcuts:
             Section("Keyboard") {
                 Toggle("Single-key shortcuts (Gmail style)", isOn: $singleKeyShortcuts)

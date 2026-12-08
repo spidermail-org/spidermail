@@ -56,6 +56,9 @@ targets:
         # The site's host name (no scheme, no path), set as SPIDER_SITE_HOST in Signing.xcconfig.
         # Empty = "Check for Updates" is disabled. Nothing ever contacts it unless the user asks.
         SpiderSiteHost: $(SPIDER_SITE_HOST)
+        # Ed25519 public key (64 hex digits) that licence keys are checked against, set as
+        # SPIDER_LICENSE_PUBLIC_KEY in Signing.xcconfig. Empty = this build needs no licence.
+        SpiderLicensePublicKey: $(SPIDER_LICENSE_PUBLIC_KEY)
         # Lets macOS offer Spider Mail as the default mail app (mailto: links).
         CFBundleURLTypes:
           - CFBundleURLName: Email address

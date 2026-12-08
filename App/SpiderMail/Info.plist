@@ -35,6 +35,8 @@
 	<string>$(SPIDER_GOOGLE_CLIENT_ID)</string>
 	<key>SpiderGoogleClientSecret</key>
 	<string>$(SPIDER_GOOGLE_CLIENT_SECRET)</string>
+	<key>SpiderLicensePublicKey</key>
+	<string>$(SPIDER_LICENSE_PUBLIC_KEY)</string>
 	<key>SpiderMicrosoftClientID</key>
 	<string>$(SPIDER_MICROSOFT_CLIENT_ID)</string>
 	<key>SpiderSiteHost</key>
