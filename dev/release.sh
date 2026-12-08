@@ -100,11 +100,9 @@ print "  signed by Developer ID ($TEAM), timestamped, hardened runtime, entitlem
 
 step "Disk image"
 DMG="$OUT/SpiderMail-$VERSION.dmg"
-STAGE="$OUT/dmg"
-mkdir -p "$STAGE" && cp -R "$APP" "$STAGE/" && ln -s /Applications "$STAGE/Applications"
-hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO "$DMG"
+# The install window (arrow, icon positions, background) is laid out by dev/make-dmg.sh.
+"$ROOT/dev/make-dmg.sh" "$APP" "$APP_NAME $VERSION" "$DMG"
 codesign --sign "$IDENTITY" --timestamp "$DMG"
-rm -rf "$STAGE"
 
 if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   step "Notarize (uploads the .dmg to Apple)"
