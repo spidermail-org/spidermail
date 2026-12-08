@@ -124,8 +124,8 @@ struct MessageListView: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Theme.card, in: .rect(cornerRadius: Theme.rowRadius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius).strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Theme.cardBorder, lineWidth: 1))
+        .background(Theme.card, in: .rect(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Theme.cardBorder, lineWidth: 1))
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
     }
@@ -380,7 +380,7 @@ struct UndoBar: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(.regularMaterial, in: .rect(cornerRadius: Theme.rowRadius))
+        .background(.regularMaterial, in: .rect(cornerRadius: 10))
         .padding(10)
         .task(id: offer.id) {
             // The bar stays exactly as long as the action can still be taken back.

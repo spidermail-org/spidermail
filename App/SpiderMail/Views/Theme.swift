@@ -3,8 +3,9 @@ import SwiftUI
 
 /// Design tokens for the app. Every colour adapts to dark mode; views use these, never raw values.
 enum Theme {
-    /// The window is one flat surface: panes sit edge to edge, split by hairlines.
-    static let window = Color(light: 0xFFFFFF, dark: 0x1E1F24)
+    static let windowGradient = LinearGradient(
+        colors: [Color(light: 0xF3EEF7, dark: 0x1B1A22), Color(light: 0xE7EEFB, dark: 0x161C26)],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
     static let card = Color(light: 0xFFFFFF, dark: 0x23242A)
     static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x1F2025)
     static let cardBorder = Color(light: 0xE4E4EA, dark: 0x34353D)
@@ -16,8 +17,8 @@ enum Theme {
     static let flag = Color(light: 0xF2A000, dark: 0xFFB524)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
 
-    /// One small radius for rows, fields and buttons. Nothing in the app is a pill or a floating card.
-    static let rowRadius: CGFloat = 6
+    static let cardRadius: CGFloat = 18
+    static let rowRadius: CGFloat = 12
 
     /// One colour per account, in account order.
     static let accountColors: [Color] = [
@@ -48,21 +49,23 @@ extension Color {
     }
 }
 
-/// A flat pane: a fill and nothing else. Panes are separated by `Hairline`, never by gaps or shadows.
-extension View {
-    func pane(_ fill: Color = Theme.card) -> some View { background(fill) }
-}
-
-/// The one-point rule between panes and bars.
-struct Hairline: View {
-    var vertical = false
-    var body: some View {
-        Rectangle().fill(Theme.cardBorder)
-            .frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+/// A floating rounded pane.
+struct CardStyle: ViewModifier {
+    var fill: Color = Theme.card
+    func body(content: Content) -> some View {
+        content
+            .background(fill, in: .rect(cornerRadius: Theme.cardRadius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            .clipShape(.rect(cornerRadius: Theme.cardRadius))
+            .shadow(color: .black.opacity(0.06), radius: 10, y: 3)
     }
 }
 
-/// Initials on a soft rounded square, optionally ringed in the account's colour.
+extension View {
+    func card(_ fill: Color = Theme.card) -> some View { modifier(CardStyle(fill: fill)) }
+}
+
+/// Initials in a soft circle, optionally ringed in the account's colour.
 struct Avatar: View {
     let name: String
     let address: String
@@ -78,52 +81,41 @@ struct Avatar: View {
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.26).fill(Theme.avatarColor(for: address))
+            Circle().fill(Theme.avatarColor(for: address))
             Text(initials)
                 .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
                 .foregroundStyle(.primary.opacity(0.75))
         }
         .frame(width: size, height: size)
         .padding(ring == nil ? 0 : 2.5)
-        .overlay { if let ring { RoundedRectangle(cornerRadius: size * 0.26 + 2.5).strokeBorder(ring, lineWidth: 2) } }
+        .overlay { if let ring { Circle().strokeBorder(ring, lineWidth: 2) } }
         .accessibilityHidden(true)
     }
 }
 
-/// The face of a toolbar icon: borderless, with a square highlight on hover or when active.
-/// Menus use it as their label so they match `IconButton`.
-struct IconFace: View {
-    let systemImage: String
-    var active = false
-    @State private var hovering = false
-
-    var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 14, weight: .regular))
-            .frame(width: 30, height: 28)
-            .foregroundStyle(active ? Theme.accent : Color.primary.opacity(0.75))
-            .background(active ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: Theme.rowRadius))
-            .contentShape(.rect)
-            .onHover { hovering = $0 }
-    }
-}
-
-/// A borderless toolbar icon button, as in the reader's header.
-struct IconButton: View {
+/// A round icon button, as in the reader's header.
+struct RoundIconButton: View {
     let systemImage: String
     let help: String
     var active = false
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { IconFace(systemImage: systemImage, active: active) }
-            .buttonStyle(.plain)
-            .help(help)
-            .accessibilityLabel(help)
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 34, height: 34)
+                .foregroundStyle(active ? Theme.accent : Color.primary.opacity(0.75))
+                .background(active ? Theme.selection : Theme.card, in: .circle)
+                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
-/// Small tag ("proofs-v3.pdf", "Copied", account names).
+/// Small capsule tag ("proofs-v3.pdf", "Copied", account names).
 struct Chip: View {
     let text: String
     var systemImage: String?
@@ -137,7 +129,7 @@ struct Chip: View {
         .font(.caption)
         .foregroundStyle(tint)
         .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(Theme.field, in: .rect(cornerRadius: 5))
+        .background(Theme.field, in: .capsule)
     }
 }
 

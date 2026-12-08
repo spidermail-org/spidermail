@@ -41,7 +41,7 @@ struct AttachmentStrip: View {
         }
         .menuStyle(.button).buttonStyle(.plain).fixedSize()
         .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
+        .background(Theme.field, in: .capsule)
         .help("Click to preview \(file.filename); more in the menu")
     }
 

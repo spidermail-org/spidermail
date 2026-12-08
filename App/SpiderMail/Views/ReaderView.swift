@@ -2,14 +2,14 @@ import SpiderStore
 import SpiderSync
 import SwiftUI
 
-/// The right side: the open message, and a reply bar below a hairline.
+/// The right side: the open message in one pane, and a reply bar in its own pane below.
 struct ReaderView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var confirmUnsubscribe = false
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 10) {
             Group {
                 if let message = model.selectedMessage {
                     VStack(spacing: 0) {
@@ -38,9 +38,9 @@ struct ReaderView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .card()
             if let message = model.selectedMessage {
-                Hairline()
-                ReplyBar(message: message).id(message.id)
+                ReplyBar(message: message).id(message.id).card()
             }
         }
     }
@@ -49,7 +49,7 @@ struct ReaderView: View {
 
     func header(_ m: StoredMessage) -> some View {
         HStack(spacing: 12) {
-            Avatar(name: m.fromName, address: m.fromAddress, size: 38,
+            Avatar(name: m.fromName, address: m.fromAddress, size: 46,
                    ring: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(m.accountID)) : nil)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -62,7 +62,7 @@ struct ReaderView: View {
                     .font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled)
             }
             Spacer(minLength: 8)
-            HStack(spacing: 2) {
+            HStack(spacing: 8) {
                 if model.selectedIsServerDraft {
                     Button {
                         Task { if let id = await model.editSelectedDraft() { openWindow(id: "compose", value: id) } }
@@ -72,20 +72,19 @@ struct ReaderView: View {
                     .buttonStyle(.borderedProminent).controlSize(.small)
                     .help("Continue this draft here (⌥⌘E). Saving replaces the copy on the server.")
                 }
-                IconButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
-                IconButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
-                IconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
+                RoundIconButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
+                RoundIconButton(systemImage: "trash", help: model.inTrashOrJunk ? "Delete permanently" : "Move to Trash (⌘⌫)") { model.trash() }
+                RoundIconButton(systemImage: m.flagged ? "flag.fill" : "flag", help: m.flagged ? "Unflag (⇧⌘L)" : "Flag (⇧⌘L)",
                                 active: m.flagged) { model.toggleFlag() }
                 SnoozeMenu()
                 AIMenu()
-                IconButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
+                RoundIconButton(systemImage: m.seen ? "envelope.badge" : "envelope.open",
                                 help: m.seen ? "Mark as unread (⇧⌘U)" : "Mark as read (⇧⌘U)") { model.toggleRead() }
                 moreMenu
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 22)  // the title bar is hidden: keep the header clear of the window's top edge
-        .padding(.bottom, 10)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
     }
 
     var moreMenu: some View {
@@ -111,7 +110,10 @@ struct ReaderView: View {
                 }
             }
         } label: {
-            IconFace(systemImage: "ellipsis")
+            Image(systemName: "ellipsis").font(.system(size: 13, weight: .medium))
+                .frame(width: 34, height: 34)
+                .background(Theme.card, in: .circle)
+                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("More")
@@ -185,8 +187,8 @@ struct ReaderView: View {
                     }
                 }
             }
-            .clipShape(.rect(cornerRadius: Theme.rowRadius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius).strokeBorder(Theme.cardBorder, lineWidth: 1))
+            .clipShape(.rect(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.cardBorder, lineWidth: 1))
             if let id = message.id, let files = model.attachments[id], !files.isEmpty {
                 AttachmentStrip(files: files)
             }
@@ -254,13 +256,12 @@ struct ReplyBar: View {
 
     var replyRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Reply to \(firstName)", text: $text, axis: .vertical)
+            TextField("Message \(firstName)", text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .lineLimit(1...6)
                 .focused($focused)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
+                .padding(.vertical, 8)
                 .onKeyPress(.return, phases: .down) { press in
                     guard press.modifiers.contains(.command) else { return .ignored }
                     Task { await send() }
@@ -279,24 +280,21 @@ struct ReplyBar: View {
                     Circle().fill(Theme.accountColor(model.accountIndex(from))).frame(width: 8, height: 8)
                     Text(model.accounts.first { $0.id == from }?.email ?? from).font(.system(size: 12.5)).lineLimit(1)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(Theme.field, in: .capsule)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.visible).fixedSize()
             .help("Send from")
+            Text("⌘↩").font(.caption).foregroundStyle(.secondary)
             Button { Task { await send() } } label: {
-                HStack(spacing: 6) {
-                    Text("Send").font(.system(size: 13, weight: .semibold))
-                    Text("⌘↩").font(.system(size: 11)).opacity(0.75)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12).frame(height: 30)
-                .background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .rect(cornerRadius: Theme.rowRadius))
+                Image(systemName: "arrow.up").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .circle)
             }
             .buttonStyle(.plain).disabled(!canSend).help("Send reply (⌘↩)")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.canSend(from: from) }
@@ -324,128 +322,104 @@ struct ReplyBar: View {
     }
 }
 
-/// A conversation as one thread: a line down the left with a node per message, oldest at the
-/// top. Your own messages have a filled node; nothing is boxed or pushed to one side.
+/// A conversation as chat: other people on the left, you on the right, oldest at the top.
 struct ConversationView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let last = model.conversation.last?.id
-        let first = model.conversation.first?.id
+        let senders = Set(model.conversation.filter { !model.isMine($0) }.map { $0.fromAddress.lowercased() })
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(spacing: 14) {
                     ForEach(model.conversation, id: \.id) { message in
-                        ThreadEntry(message: message,
-                                    stored: message.id.flatMap { model.conversationBodies[$0] },
-                                    mine: model.isMine(message),
-                                    isFirst: message.id == first, isLast: message.id == last)
+                        Bubble(message: message,
+                               stored: message.id.flatMap { model.conversationBodies[$0] },
+                               mine: model.isMine(message),
+                               showSender: senders.count > 1)
                             .id(message.id)
                     }
                 }
-                .padding(.horizontal, 18).padding(.vertical, 16)
+                .padding(16)
             }
-            .onAppear { proxy.scrollTo(last, anchor: .bottom) }
+            .onAppear { proxy.scrollTo(model.conversation.last?.id, anchor: .bottom) }
             .onChange(of: model.conversation.last?.id) { _, id in proxy.scrollTo(id, anchor: .bottom) }
         }
     }
 }
 
-/// One message on the thread line. Text replies show only what that person wrote, with the
-/// quoted history folded behind "Show quoted text"; HTML-only messages are embedded as a sheet.
-struct ThreadEntry: View {
+/// One message in a conversation. Text replies show only what that person wrote, with the
+/// quoted history folded behind "···"; HTML-only messages are embedded as a card.
+struct Bubble: View {
     @Environment(AppModel.self) private var model
     let message: StoredMessage
     let stored: StoredBody?
     let mine: Bool
-    let isFirst: Bool
-    let isLast: Bool
+    let showSender: Bool
     @State private var showQuoted = false
     @State private var htmlHeight: CGFloat = 220
 
-    /// Where the node sits below the entry's top edge, level with the sender's name.
-    private static let nodeTop: CGFloat = 3
-    private static let nodeSize: CGFloat = 11
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(mine ? "You" : (message.fromName.isEmpty ? message.fromAddress : message.fromName))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(mine ? Theme.accent : Color.primary)
-                    .lineLimit(1).help(message.fromAddress)
-                Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+            if showSender, !mine {
+                Text(message.fromName.isEmpty ? message.fromAddress : message.fromName)
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.leading, 4)
             }
             content
             if let id = message.id, let files = model.attachments[id], !files.isEmpty {
-                AttachmentStrip(files: files, alignment: .leading)
+                AttachmentStrip(files: files, alignment: mine ? .trailing : .leading)
             }
+            Text(meta)
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 28)
-        .padding(.bottom, isLast ? 4 : 22)
-        .overlay(alignment: .topLeading) { rail }
-    }
-
-    /// The thread line and this message's node. The line stops at the first and last nodes.
-    var rail: some View {
-        ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                Rectangle().fill(isFirst ? Color.clear : Theme.cardBorder)
-                    .frame(width: 1.5, height: Self.nodeTop + Self.nodeSize / 2)
-                Rectangle().fill(isLast ? Color.clear : Theme.cardBorder)
-                    .frame(width: 1.5).frame(maxHeight: .infinity)
-            }
-            Circle()
-                .fill(mine ? Theme.accent : Theme.card)
-                .overlay(Circle().strokeBorder(mine ? Theme.accent : Theme.secondaryText, lineWidth: 1.5))
-                .frame(width: Self.nodeSize, height: Self.nodeSize)
-                .padding(.top, Self.nodeTop)
-        }
-        .frame(width: Self.nodeSize)
-        .accessibilityHidden(true)
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 
     @ViewBuilder
     var content: some View {
         if let body = stored {
             if let text = body.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                textBlock(QuotedText.split(text))
+                textBubble(QuotedText.split(text))
             } else if let html = body.html {
                 MessageWebView(html: html, allowRemote: body.remoteBlocked == 0, inlineImages: InlineImages.extract(fromRaw: body.raw),
                                onContentHeight: { h in htmlHeight = min(max(h + 8, 80), 1400) })
                     .frame(height: htmlHeight)
-                    .frame(maxWidth: 680)
+                    .frame(maxWidth: 640)
                     .background(Color.white)
-                    .clipShape(.rect(cornerRadius: Theme.rowRadius))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius).strokeBorder(Theme.cardBorder, lineWidth: 1))
+                    .clipShape(.rect(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.cardBorder, lineWidth: 1))
             } else {
-                textBlock(.init(body: "(no text)", quoted: nil))
+                textBubble(.init(body: "(no text)", quoted: nil))
             }
         } else {
-            ProgressView().controlSize(.small).padding(.vertical, 8)
+            ProgressView().controlSize(.small).padding(12)
         }
     }
 
-    func textBlock(_ split: QuotedText.Split) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    func textBubble(_ split: QuotedText.Split) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             Text(split.body)
                 .font(.system(size: 14))
-                .lineSpacing(2)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if let quoted = split.quoted {
                 if showQuoted {
-                    Text(quoted).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    Text(quoted).font(.system(size: 12.5)).foregroundStyle(mine ? Color.white.opacity(0.8) : .secondary)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 10)
-                        .overlay(alignment: .leading) { Rectangle().fill(Theme.cardBorder).frame(width: 2) }
                 }
-                Button(showQuoted ? "Hide quoted text" : "Show quoted text") { withAnimation(.snappy) { showQuoted.toggle() } }
-                    .buttonStyle(.link).font(.caption)
+                Button { withAnimation(.snappy) { showQuoted.toggle() } } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 11, weight: .bold))
+                        .padding(.horizontal, 10).padding(.vertical, 3)
+                        .background(mine ? Color.white.opacity(0.2) : Theme.field, in: .capsule)
+                }
+                .buttonStyle(.plain)
+                .help(showQuoted ? "Hide quoted text" : "Show quoted text")
             }
         }
-        .frame(maxWidth: 680, alignment: .leading)
+        .foregroundStyle(mine ? Color.white : Color.primary)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(mine ? Theme.accent : Theme.card, in: .rect(cornerRadius: 16))
+        .overlay { if !mine { RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.cardBorder, lineWidth: 1) } }
+        .frame(maxWidth: 560, alignment: mine ? .trailing : .leading)
     }
 
     var meta: String {
@@ -453,7 +427,7 @@ struct ThreadEntry: View {
             Calendar.current.isDateInToday(d) ? d.formatted(date: .omitted, time: .shortened) : d.formatted(date: .abbreviated, time: .shortened)
         } ?? ""
         let folder = message.mailbox.uppercased() == "INBOX" ? nil : message.mailbox
-        return [when, folder].compactMap { $0 }.joined(separator: " · ")
+        return [when, mine ? "You" : nil, folder].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -468,7 +442,10 @@ struct SnoozeMenu: View {
                 Button("\(preset.title) · \(SnoozeMenu.format(date))") { model.snooze(until: date, label: SnoozeMenu.format(date)) }
             }
         } label: {
-            IconFace(systemImage: "clock")
+            Image(systemName: "clock").font(.system(size: 13, weight: .medium))
+                .frame(width: 34, height: 34)
+                .background(Theme.card, in: .circle)
+                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Snooze")

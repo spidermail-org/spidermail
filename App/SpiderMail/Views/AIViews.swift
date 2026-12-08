@@ -20,7 +20,10 @@ struct AIMenu: View {
                 SettingsLink { Text("Set Up AI…") }
             }
         } label: {
-            IconFace(systemImage: "sparkles")
+            Image(systemName: "sparkles").font(.system(size: 13, weight: .medium))
+                .frame(width: 34, height: 34)
+                .background(Theme.card, in: .circle)
+                .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help(model.aiEnabled ? "AI: summarize or translate (\(model.aiConfig.kind.label))" : "AI is off. Choose a provider in Settings.")
@@ -127,14 +130,13 @@ struct ReplySuggestions: View {
                             Button { text = s; suggestions = [] } label: {
                                 Text(s).lineLimit(1).font(.caption)
                                     .padding(.horizontal, 10).padding(.vertical, 4)
-                                    .background(Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
+                                    .background(Theme.field, in: .capsule)
                             }
                             .buttonStyle(.plain).help(s)
                         }
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 8)
         }
     }
 }
@@ -193,7 +195,7 @@ struct AskAIView: View {
                         .onSubmit(send)
                     Button(action: send) {
                         Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 30, height: 28).background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .rect(cornerRadius: Theme.rowRadius))
+                            .frame(width: 28, height: 28).background(canSend ? Theme.accent : Theme.accent.opacity(0.35), in: .circle)
                     }
                     .buttonStyle(.plain).disabled(!canSend)
                 }
@@ -234,7 +236,7 @@ private struct AskTurnView: View {
                 Spacer(minLength: 60)
                 Text(turn.question).font(.system(size: 13.5)).foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(Theme.accent, in: .rect(cornerRadius: Theme.rowRadius))
+                    .background(Theme.accent, in: .rect(cornerRadius: 16))
             }
             if let error = turn.error {
                 Label(error, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)

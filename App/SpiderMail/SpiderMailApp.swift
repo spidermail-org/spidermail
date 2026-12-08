@@ -105,14 +105,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.searchText = ""
             model.selection = selectionBefore
             FileHandle.standardError.write(Data("[spider-mail] snapshot state: tabs=\(model.tabCounts.map { "\($0.key.rawValue)=\($0.value)" }.sorted()) toReply=\(model.unread[.toReply] ?? -1)\n".utf8))
-            // The thread lives in a lazy scroll view: render its entries directly as well.
-            let bubbles = VStack(alignment: .leading, spacing: 0) {
+            // Bubbles live in a lazy scroll view: render them directly as well.
+            let bubbles = VStack(spacing: 14) {
                 ForEach(model.conversation, id: \.id) { m in
-                    ThreadEntry(message: m, stored: m.id.flatMap { model.conversationBodies[$0] }, mine: model.isMine(m),
-                                isFirst: m.id == model.conversation.first?.id, isLast: m.id == model.conversation.last?.id)
+                    Bubble(message: m, stored: m.id.flatMap { model.conversationBodies[$0] }, mine: model.isMine(m), showSender: false)
                 }
             }
-            .padding(18).frame(width: 760).pane().environment(model)
+            .padding(16).frame(width: 760).card().padding(10).background(Theme.windowGradient).environment(model)
             for scheme in [ColorScheme.light, .dark] {
                 let renderer = ImageRenderer(content: bubbles.environment(\.colorScheme, scheme))
                 renderer.scale = 2
@@ -129,8 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Self.emit(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), name: name)
             }
             // Lazy and scrolling content does not render in ImageRenderer: draw rows directly.
-            let rows = HStack(alignment: .top, spacing: 0) {
-                VStack(spacing: 2) {
+            let rows = HStack(alignment: .top, spacing: 10) {
+                VStack(spacing: 4) {
                     SidebarRow(icon: .symbol("tray.2.fill", Theme.accent), title: "All inboxes", subtitle: "\(model.accounts.count) accounts",
                                count: model.unread[.allInboxes] ?? 0, countIsUnread: true, selected: true, prominent: true) {}
                     SidebarRow(icon: .symbol("flag.fill", Theme.flag), title: "Flagged", count: model.unread[.flagged] ?? 0, selected: false) {}
@@ -142,8 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {}
                 }
-                .padding(8).frame(width: 250).frame(maxHeight: .infinity, alignment: .top).pane(Theme.sidebarCard)
-                Hairline(vertical: true)
+                .padding(10).frame(width: 280).card(Theme.sidebarCard)
                 VStack(spacing: 2) {
                     // Conversations with several messages first, so the count badge is visible.
                     let rows = model.messages.sorted { (model.conversationInfo[$0.id ?? 0]?.count ?? 1) > (model.conversationInfo[$1.id ?? 0]?.count ?? 1) }
@@ -153,9 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    tag: (model.accountLabel(m.accountID), Theme.accountColor(model.accountIndex(m.accountID))))
                     }
                 }
-                .padding(8).frame(width: 390).pane()
+                .padding(8).frame(width: 390).card()
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(10).background(Theme.windowGradient)
             for scheme in [ColorScheme.light, .dark] {
                 let renderer = ImageRenderer(content: rows.environment(\.colorScheme, scheme))
                 renderer.scale = 2
