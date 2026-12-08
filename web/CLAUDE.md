@@ -76,7 +76,11 @@ before changing `lib/paddle.ts` or `components/BuyButton.tsx`.
   the seller's legal name on `/terms`; `NEXT_PUBLIC_CONTACT_EMAIL` is where refund requests go.
 - Unset or malformed settings fail closed: `/pricing` says prices are not set, or that buying is not
   open, and `/api/license` answers "unavailable".
-- Not verified yet: a real sandbox purchase end to end, the cookies Paddle's checkout sets, and
+- Verified 2026-12-08 in the sandbox, on this Mac: checkout opens on localhost, a test payment
+  completes, `/license` shows the key, the transaction ID returns it again, the count drops, and the
+  debug app accepts the key (Settings > Licence). A sandbox key fails against the production
+  public key.
+- Not verified yet: the webhook path with a real event, the cookies Paddle's checkout sets, and
   whether Paddle's receipt prints the transaction ID in the `txn_` form.
 
 ## Layout
