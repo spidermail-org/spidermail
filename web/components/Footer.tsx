@@ -6,7 +6,7 @@ import { MarkIcon } from "./icons";
 
 const COLUMNS = [
   { title: "Product", links: [["/#privacy", "Privacy"], ["/#features", "Features"], ["/#more", "Terminal, AI and agents"], ["/pricing", "Pricing"], ["/#download", "Download"]] },
-  { title: "Details", links: [["/#specs", "Requirements"], ["/#faq", "FAQ"], ["/license", "Find your licence key"], ["/privacy", "Privacy policy"]] },
+  { title: "Details", links: [["/#specs", "Requirements"], ["/#faq", "FAQ"], ["/license", "Find your licence key"], ["/privacy", "Privacy policy"], ["/terms", "Terms"], ["/refund", "Refund policy"]] },
 ];
 
 export default function Footer() {

@@ -66,6 +66,14 @@ before changing `lib/paddle.ts` or `components/BuyButton.tsx`.
   `LICENSE_PRIVATE_KEY`. No webhook secret is needed locally: `/api/license` counts the sale too.
   The debug app accepts those test keys with `SPIDER_DEV_LICENSE_PUBLIC_KEY=<public half>`. Never
   point a sandbox webhook at spidermail.app.
+- **Buy needs a download.** With live payments, `/pricing` shows Buy only when `latestRelease()`
+  returns a release (downloads open and a notarized build listed); test mode is exempt. So live
+  values can sit on the server before the app is published.
+- **Terms and refunds** (`/terms`, `/refund`, shared pieces in `components/Legal.tsx`): full refund
+  within `REFUND_DAYS` (14, `lib/site.ts`) for any reason, decided 2026-12-08. `/terms` promises
+  that a key has no end date and keeps working with every version released before any separately
+  sold major version: keep `License` true to that. `NEXT_PUBLIC_LEGAL_NAME` (build argument) puts
+  the seller's legal name on `/terms`; `NEXT_PUBLIC_CONTACT_EMAIL` is where refund requests go.
 - Unset or malformed settings fail closed: `/pricing` says prices are not set, or that buying is not
   open, and `/api/license` answers "unavailable".
 - Not verified yet: a real sandbox purchase end to end, the cookies Paddle's checkout sets, and
@@ -140,3 +148,13 @@ challenges) off, or the footer's "sets no cookies" and the privacy page's list o
 3. Commit `public/releases.json` and redeploy: `docker compose --env-file .env.local up -d --build`.
 
 Copy the DMG before deploying: the page links to it as soon as it is live.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

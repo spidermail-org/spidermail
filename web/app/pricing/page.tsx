@@ -6,7 +6,9 @@ import Footer from "@/components/Footer";
 import Nav from "@/components/Nav";
 import SectionHeader from "@/components/SectionHeader";
 import { checkoutConfig, formatUSD, tierViews } from "@/lib/pricing";
+import { latestRelease } from "@/lib/releases";
 import { soldCount } from "@/lib/sales";
+import { REFUND_DAYS } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Pricing",
@@ -28,7 +30,7 @@ const QUESTIONS = [
   { q: "Why does the price go up?", a: "The first buyers take a risk on a new app, so they pay less. Each price holds for a fixed number of licences; the counts on this page are the real numbers sold." },
   { q: "How do I get my key?", a: "It is shown on this site right after you pay. Your Paddle receipt has a transaction ID that brings the key back at any time on the licence page." },
   { q: "Who takes the payment?", a: "Paddle, as the merchant of record. Paddle charges your card, adds any sales tax or VAT, and sends the receipt. We receive no card details." },
-  { q: "Can I get a refund?", a: "Write to us from the address you bought with. Refunds are handled through Paddle. Any legal right of withdrawal where you live applies too." },
+  { q: "Can I get a refund?", a: `Yes. Ask within ${REFUND_DAYS} days of buying and you get all of it back, for any reason. The refund is made by Paddle to the payment method you used.` },
   { q: "The code is open. Why pay?", a: "The source is under GPL-3.0 and you may build it yourself; a build from source has no licence check. The price is for the signed, notarized app and the work behind it." },
 ];
 
@@ -37,7 +39,10 @@ export default async function PricingPage() {
   const views = tierViews(await soldCount());
   const current = views.find((v) => v.state === "current");
   const checkout = checkoutConfig();
-  const ready = current && checkout;
+  // Nobody should be able to pay for an app they cannot download: with live payments, Buy shows
+  // only once a release is offered. Test mode is exempt so the checkout can be tried without one.
+  const downloadable = Boolean(await latestRelease());
+  const ready = current && checkout && (checkout.sandbox || downloadable);
 
   return (
     <>
@@ -98,9 +103,19 @@ export default async function PricingPage() {
                         Payment is handled by Paddle. Pressing the button loads Paddle&apos;s checkout from cdn.paddle.com; until then this page loads nothing from Paddle.
                         {checkout.sandbox && " Test mode: no real payment is taken."}
                       </p>
+                      <p className="type-body mt-2 text-[12.5px] text-ink-tertiary">
+                        Full refund within {REFUND_DAYS} days.{" "}
+                        <a href="/refund" className="underline hover:text-ink">Refund policy</a>
+                        {" · "}
+                        <a href="/terms" className="underline hover:text-ink">Terms</a>
+                      </p>
                     </>
                   ) : (
-                    <p className="type-body text-[15px] text-ink-secondary">Buying is not open yet. The trial needs no payment.</p>
+                    <p className="type-body text-[15px] text-ink-secondary">
+                      {current && checkout && !downloadable
+                        ? "Buying opens when the app can be downloaded. It is still being tested."
+                        : "Buying is not open yet. The trial needs no payment."}
+                    </p>
                   )}
                 </div>
               </div>
@@ -120,6 +135,13 @@ export default async function PricingPage() {
                 </details>
               ))}
             </div>
+            <p className="type-body mt-6 text-center text-[13.5px] text-ink-tertiary">
+              <a href="/refund" className="underline hover:text-ink">Refund policy</a>
+              {" · "}
+              <a href="/terms" className="underline hover:text-ink">Terms</a>
+              {" · "}
+              <a href="/privacy" className="underline hover:text-ink">Privacy policy</a>
+            </p>
           </div>
         </div>
       </main>

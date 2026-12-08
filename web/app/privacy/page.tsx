@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { ReactNode } from "react";
 
 import Footer from "@/components/Footer";
+import { contactLine, List, Section } from "@/components/Legal";
 import Nav from "@/components/Nav";
 import { CONTACT_EMAIL, SOURCE_URL } from "@/lib/site";
 
@@ -18,29 +18,6 @@ export const metadata: Metadata = {
   UPDATED is the date of the last change to the text, not of the last deploy.
 */
 const UPDATED = "8 December 2026";
-
-/*
-  The contact line as raw HTML, only so it can carry Cloudflare's email_off comments: without them
-  Cloudflare's email obfuscation rewrites the address and injects a script into the page, and this
-  site promises to load none. React cannot emit comments, hence the string. The address is escaped.
-*/
-function contactLine(email: string): string {
-  const safe = email.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  return `Questions: <!--email_off--><a href="mailto:${safe}" class="text-accent hover:underline">${safe}</a><!--/email_off-->`;
-}
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <section id={id} className="mt-12">
-      <h2 className="type-headline text-[20px]">{title}</h2>
-      <div className="type-body mt-3 space-y-3 text-[15.5px] leading-[1.6] text-ink-secondary">{children}</div>
-    </section>
-  );
-}
-
-function List({ children }: { children: ReactNode }) {
-  return <ul className="list-disc space-y-2 pl-5">{children}</ul>;
-}
 
 export default function PrivacyPolicy() {
   return (

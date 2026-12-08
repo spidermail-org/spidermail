@@ -13,6 +13,11 @@ export const SITE_NAME = "Spider Mail";
 export const SOURCE_URL = process.env.NEXT_PUBLIC_SOURCE_URL || null;
 /** Shown on the privacy page when set. Not written into the code: it is somebody's address. */
 export const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || null;
+/** The legal name of whoever sells the app, shown on /terms when set (Paddle asks for it there).
+    Not written into the code: it is somebody's name. */
+export const LEGAL_NAME = process.env.NEXT_PUBLIC_LEGAL_NAME || null;
+/** Days after buying in which a refund is given for any reason. /refund, /terms and /pricing print it. */
+export const REFUND_DAYS = 14;
 
 /**
  * Whether the site hands out the app. Off until the build has been tested: the site can be live
