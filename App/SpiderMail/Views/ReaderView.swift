@@ -84,7 +84,8 @@ struct ReaderView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.top, 22)  // the title bar is hidden: keep the header clear of the window's top edge
+        .padding(.bottom, 10)
     }
 
     var moreMenu: some View {
@@ -323,24 +324,26 @@ struct ReplyBar: View {
     }
 }
 
-/// A conversation as a column of full-width blocks, oldest at the top. Nothing is pushed left
-/// or right: your own messages are told apart by a violet tint and "You".
+/// A conversation as one thread: a line down the left with a node per message, oldest at the
+/// top. Your own messages have a filled node; nothing is boxed or pushed to one side.
 struct ConversationView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let last = model.conversation.last?.id
+        let first = model.conversation.first?.id
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(model.conversation, id: \.id) { message in
                         ThreadEntry(message: message,
                                     stored: message.id.flatMap { model.conversationBodies[$0] },
-                                    mine: model.isMine(message))
+                                    mine: model.isMine(message),
+                                    isFirst: message.id == first, isLast: message.id == last)
                             .id(message.id)
                     }
                 }
-                .padding(16)
+                .padding(.horizontal, 18).padding(.vertical, 16)
             }
             .onAppear { proxy.scrollTo(last, anchor: .bottom) }
             .onChange(of: model.conversation.last?.id) { _, id in proxy.scrollTo(id, anchor: .bottom) }
@@ -348,26 +351,29 @@ struct ConversationView: View {
     }
 }
 
-/// One message in a conversation: a soft block with who and when on top. Text replies show only
-/// what that person wrote, with the quoted history folded behind "Show quoted text"; HTML-only
-/// messages are embedded as a sheet.
+/// One message on the thread line. Text replies show only what that person wrote, with the
+/// quoted history folded behind "Show quoted text"; HTML-only messages are embedded as a sheet.
 struct ThreadEntry: View {
     @Environment(AppModel.self) private var model
     let message: StoredMessage
     let stored: StoredBody?
     let mine: Bool
+    let isFirst: Bool
+    let isLast: Bool
     @State private var showQuoted = false
     @State private var htmlHeight: CGFloat = 220
 
+    /// Where the node sits below the entry's top edge, level with the sender's name.
+    private static let nodeTop: CGFloat = 3
+    private static let nodeSize: CGFloat = 11
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 8) {
-                if !mine { Avatar(name: message.fromName, address: message.fromAddress, size: 22) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(mine ? "You" : (message.fromName.isEmpty ? message.fromAddress : message.fromName))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(mine ? Theme.accent : Color.primary)
                     .lineLimit(1).help(message.fromAddress)
-                Spacer(minLength: 8)
                 Text(meta).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             content
@@ -375,9 +381,29 @@ struct ThreadEntry: View {
                 AttachmentStrip(files: files, alignment: .leading)
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(mine ? Theme.blockMine : Theme.block, in: .rect(cornerRadius: 12))
+        .padding(.leading, 28)
+        .padding(.bottom, isLast ? 4 : 22)
+        .overlay(alignment: .topLeading) { rail }
+    }
+
+    /// The thread line and this message's node. The line stops at the first and last nodes.
+    var rail: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                Rectangle().fill(isFirst ? Color.clear : Theme.cardBorder)
+                    .frame(width: 1.5, height: Self.nodeTop + Self.nodeSize / 2)
+                Rectangle().fill(isLast ? Color.clear : Theme.cardBorder)
+                    .frame(width: 1.5).frame(maxHeight: .infinity)
+            }
+            Circle()
+                .fill(mine ? Theme.accent : Theme.card)
+                .overlay(Circle().strokeBorder(mine ? Theme.accent : Theme.secondaryText, lineWidth: 1.5))
+                .frame(width: Self.nodeSize, height: Self.nodeSize)
+                .padding(.top, Self.nodeTop)
+        }
+        .frame(width: Self.nodeSize)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -389,7 +415,7 @@ struct ThreadEntry: View {
                 MessageWebView(html: html, allowRemote: body.remoteBlocked == 0, inlineImages: InlineImages.extract(fromRaw: body.raw),
                                onContentHeight: { h in htmlHeight = min(max(h + 8, 80), 1400) })
                     .frame(height: htmlHeight)
-                    .frame(maxWidth: 720)
+                    .frame(maxWidth: 680)
                     .background(Color.white)
                     .clipShape(.rect(cornerRadius: Theme.rowRadius))
                     .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius).strokeBorder(Theme.cardBorder, lineWidth: 1))
@@ -419,7 +445,7 @@ struct ThreadEntry: View {
                     .buttonStyle(.link).font(.caption)
             }
         }
-        .frame(maxWidth: 720, alignment: .leading)
+        .frame(maxWidth: 680, alignment: .leading)
     }
 
     var meta: String {

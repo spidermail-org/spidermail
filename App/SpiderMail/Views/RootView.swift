@@ -3,9 +3,8 @@ import SpiderStore
 import SpiderSync
 import SwiftUI
 
-/// A translucent window with the sidebar straight on it, and one raised sheet that holds the
-/// message list and the reader, split by a hairline. The title bar is hidden; the traffic lights
-/// sit above the sidebar.
+/// One flat window in three panes split by hairlines: sidebar, message list, reader. The title
+/// bar is hidden; the traffic lights sit inside the sidebar pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -15,22 +14,23 @@ struct RootView: View {
         @Bindable var model = model
         HStack(spacing: 0) {
             if !sidebarCollapsed {
-                SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
-                    .frame(width: 244)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                HStack(spacing: 0) {
+                    SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
+                        .frame(width: 250)
+                        .pane(Theme.sidebarCard)
+                    Hairline(vertical: true)
+                }
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
-            HStack(spacing: 0) {
-                MessageListView(sidebarCollapsed: sidebarCollapsed,
-                                expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
-                    .frame(minWidth: 320, idealWidth: 380, maxWidth: 430)
-                Hairline(vertical: true)
-                ReaderView()
-                    .frame(minWidth: 420, maxWidth: .infinity)
-            }
-            .sheetSurface()
-            .padding(.vertical, 8).padding(.trailing, 8).padding(.leading, sidebarCollapsed ? 8 : 0)
+            MessageListView(sidebarCollapsed: sidebarCollapsed,
+                            expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
+                .frame(minWidth: 320, idealWidth: 380, maxWidth: 430)
+                .pane()
+            Hairline(vertical: true)
+            ReaderView()
+                .frame(minWidth: 420, maxWidth: .infinity)
         }
-        .background(WindowBackdrop())
+        .background(Theme.window)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, _ in
             // Read and clear it first: with two main windows open, only one of them may answer.
@@ -128,6 +128,7 @@ struct SidebarView: View {
                 .padding(.horizontal, 8)
                 .padding(.top, 40)  // room for the traffic lights
             }
+            Hairline()
             HStack(spacing: 8) {
                 Button { compose() } label: {
                     Label("New Message", systemImage: "square.and.pencil")
