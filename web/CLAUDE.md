@@ -80,6 +80,11 @@ before changing `lib/paddle.ts` or `components/BuyButton.tsx`.
   completes, `/license` shows the key, the transaction ID returns it again, the count drops, and the
   debug app accepts the key (Settings > Licence). A sandbox key fails against the production
   public key.
+- Live since 2026-12-08: the server has `PADDLE_ENV=live`, the live tiers, client token, API key
+  (transactions read, no expiry) and webhook secret; live Paddle has product "Spider Mail" with three
+  one-time prices and a webhook destination for `transaction.completed`. Buy stays hidden until a
+  release is offered. Secrets were moved from Paddle's Copy button through the clipboard by a
+  command that checks the prefix and never prints the value; do it that way again.
 - Not verified yet: the webhook path with a real event, the cookies Paddle's checkout sets, and
   whether Paddle's receipt prints the transaction ID in the `txn_` form.
 
