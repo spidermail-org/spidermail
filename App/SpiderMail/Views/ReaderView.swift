@@ -43,6 +43,15 @@ struct ReaderView: View {
                 ReplyBar(message: message).id(message.id).card()
             }
         }
+        // On the reader itself, not on the "..." menu: attached to a menu it is presented only
+        // while that menu is the one asking, so the Unsubscribe chip opened nothing.
+        .confirmationDialog("Unsubscribe from this list?", isPresented: $confirmUnsubscribe) {
+            if let method = model.unsubscribeMethod {
+                Button(method.isWebPage ? "Open Unsubscribe Page" : "Unsubscribe") { model.unsubscribe() }
+            }
+        } message: {
+            Text(model.unsubscribeMethod?.explanation ?? "")
+        }
     }
 
     // MARK: Header
@@ -75,18 +84,6 @@ struct ReaderView: View {
                 }
                 .buttonStyle(.borderedProminent).controlSize(.small)
                 .help("Continue this draft here (⌥⌘E). Saving replaces the copy on the server.")
-            }
-            if model.unsubscribeMethod != nil {
-                Button { confirmUnsubscribe = true } label: {
-                    Label("Unsubscribe", systemImage: "hand.raised")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 10).frame(height: 34)
-                        .background(Theme.field, in: .rect(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .tip("Stop this mailing list. You confirm first.")
             }
             HStack(spacing: 2) {
                 ToolButton(systemImage: "archivebox", help: "Archive (⌃⌘A)") { model.archive() }
@@ -135,13 +132,6 @@ struct ReaderView: View {
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .tip("More actions", anchor: .trailing)
-        .confirmationDialog("Unsubscribe from this list?", isPresented: $confirmUnsubscribe) {
-            if let method = model.unsubscribeMethod {
-                Button(method.isWebPage ? "Open Unsubscribe Page" : "Unsubscribe") { model.unsubscribe() }
-            }
-        } message: {
-            Text(model.unsubscribeMethod?.explanation ?? "")
-        }
     }
 
     /// Remote images: hidden (load once, or always for this sender), or loaded for this sender
@@ -227,7 +217,8 @@ struct ReaderView: View {
 
     @ViewBuilder
     func privacyChips(_ body: StoredBody) -> some View {
-        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.signInCode != nil {
+        if body.trackersRemoved > 0 || body.remoteBlocked > 0 || model.imageState != .blocked || model.signInCode != nil
+            || model.unsubscribeMethod != nil {
             HStack(spacing: 6) {
                 if body.trackersRemoved > 0 {
                     Chip(text: "\(body.trackersRemoved) tracker\(body.trackersRemoved == 1 ? "" : "s") removed",
@@ -239,6 +230,12 @@ struct ReaderView: View {
                 }
                 imagesChip(body)
                 Spacer()
+                // Under the header, not in it: the header row keeps its room for the subject.
+                if model.unsubscribeMethod != nil {
+                    Button { confirmUnsubscribe = true } label: { Chip(text: "Unsubscribe", systemImage: "hand.raised") }
+                        .buttonStyle(.plain)
+                        .tip("Stop this mailing list. You confirm first.", anchor: .trailing)
+                }
             }
         }
     }
