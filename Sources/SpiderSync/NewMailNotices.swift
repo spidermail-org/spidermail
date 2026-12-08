@@ -8,6 +8,9 @@ public enum NewMailNotices {
     /// Messages older than this when they arrive are not "new" (e.g. moved back from Archive).
     public static let maxAge: TimeInterval = 3 * 24 * 3600
 
+    /// `myAddresses`: the addresses of the account the mail arrived in (its own and its aliases),
+    /// so a copy of what you sent from it stays quiet. Not your other accounts' addresses: a
+    /// message from one of your accounts to another is incoming mail.
     public static func worthNotifying(_ report: AccountSyncer.FolderReport, messages: [StoredMessage],
                                       myAddresses: [String], now: Date = Date()) -> [StoredMessage] {
         guard !report.isInitial, !report.addedUIDs.isEmpty else { return [] }

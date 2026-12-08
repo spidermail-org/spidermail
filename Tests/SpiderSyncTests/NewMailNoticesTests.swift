@@ -30,6 +30,11 @@ import Testing
         #expect(pick(report([1, 2]), [message(1), message(2, age: 10)]) == [2, 1])  // newest first
     }
 
+    @Test func mailFromAnotherOfMyAccountsNotifies() {
+        // The app passes only the receiving account's addresses, so the other account is "someone else".
+        #expect(pick(report([1]), [message(1, from: "me@other-account.example")]) == [1])
+    }
+
     @Test func quietCases() {
         #expect(pick(report([1], initial: true), [message(1)]).isEmpty)                        // first sync / reset
         #expect(pick(report([1]), [message(1, seen: true)]).isEmpty)                           // read elsewhere already

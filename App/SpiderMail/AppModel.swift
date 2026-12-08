@@ -888,7 +888,9 @@ final class AppModel {
     private func notifyNewMail(_ report: AccountSyncer.FolderReport, runtime: AccountRuntime) {
         guard !headless, let store, !report.isInitial, !report.addedUIDs.isEmpty else { return }
         let added = report.addedUIDs.compactMap { try? store.message(accountID: runtime.config.id, mailbox: report.folder, uid: $0) }
-        let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: myAddresses)
+        // "Mine" is this account's own addresses only: mail from another of your accounts is
+        // real incoming mail here and notifies like any other.
+        let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: runtime.config.identities.map(\.address))
         debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification")
         guard !worth.isEmpty else { return }
         let label = accounts.count > 1 ? accountLabel(runtime.config.id) : nil
