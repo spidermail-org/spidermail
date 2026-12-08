@@ -53,12 +53,12 @@ struct ComposeView: View {
         !sending && model.canSend(draftID: draftID) && !MailAddress.parseList(to + "," + cc + "," + bcc).isEmpty
     }
 
-    /// Same look as the main window: floating cards on the gradient, hidden title bar, borderless
-    /// fields with hairlines, round theme buttons, and the accent Send button.
+    /// Same look as the main window: one flat surface, hidden title bar, borderless fields with
+    /// hairlines, borderless icon buttons, and the accent Send button in a bar below a hairline.
     var body: some View {
         ZStack {
-            Theme.windowGradient.ignoresSafeArea()
-            VStack(spacing: 10) {
+            Theme.card.ignoresSafeArea()
+            VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     header
                     if let note {
@@ -75,10 +75,9 @@ struct ComposeView: View {
                     RichTextEditor(text: $content, controller: format)
                     if !attachments.isEmpty { attachmentStrip }
                 }
-                .card()
-                actionBar.card()
+                Hairline()
+                actionBar
             }
-            .padding(10)
         }
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 560, minHeight: 460)
@@ -127,8 +126,8 @@ struct ComposeView: View {
             Text(subject.trimmingCharacters(in: .whitespaces).isEmpty ? "New Message" : subject)
                 .font(.system(size: 15, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 8)
-            RoundIconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc) { showBcc.toggle() }
-            RoundIconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
+            IconButton(systemImage: "eye.slash", help: showBcc ? "Hide Bcc" : "Show Bcc", active: showBcc) { showBcc.toggle() }
+            IconButton(systemImage: "trash", help: "Discard draft") { confirmDiscard = true }
         }
         // The traffic lights get their own strip above the title, as in the main window's sidebar.
         .padding(.leading, 18).padding(.trailing, 12).padding(.top, 30).padding(.bottom, 8)
@@ -194,7 +193,7 @@ struct ComposeView: View {
                             if index == 0 { Text("⇥").foregroundStyle(.tertiary) }
                         }
                         .font(.caption).padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(index == 0 ? Theme.selection : Theme.field, in: .capsule)
+                        .background(index == 0 ? Theme.selection : Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
                     }
                     .buttonStyle(.plain)
                 }
@@ -219,7 +218,7 @@ struct ComposeView: View {
                         }
                         .font(.caption)
                         .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(Theme.field, in: .capsule)
+                        .background(Theme.field, in: .rect(cornerRadius: Theme.rowRadius))
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 10)
@@ -227,17 +226,11 @@ struct ComposeView: View {
         }
     }
 
-    private func roundMenuIcon(_ systemImage: String) -> some View {
-        Image(systemName: systemImage).font(.system(size: 13, weight: .medium))
-            .frame(width: 34, height: 34)
-            .foregroundStyle(Color.primary.opacity(0.75))
-            .background(Theme.card, in: .circle)
-            .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
-    }
+    private func roundMenuIcon(_ systemImage: String) -> some View { IconFace(systemImage: systemImage) }
 
     private var actionBar: some View {
         HStack(spacing: 8) {
-            RoundIconButton(systemImage: "paperclip", help: "Attach files") { importing = true }
+            IconButton(systemImage: "paperclip", help: "Attach files") { importing = true }
             Menu {
                 ForEach(model.templates) { template in
                     Button(template.name) { insert(template) }
@@ -273,8 +266,8 @@ struct ComposeView: View {
                     Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold))
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 16).frame(height: 34)
-                .background(canSendNow ? Theme.accent : Theme.accent.opacity(0.35), in: .capsule)
+                .padding(.horizontal, 14).frame(height: 30)
+                .background(canSendNow ? Theme.accent : Theme.accent.opacity(0.35), in: .rect(cornerRadius: Theme.rowRadius))
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)

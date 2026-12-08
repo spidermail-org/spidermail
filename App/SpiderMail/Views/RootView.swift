@@ -3,8 +3,8 @@ import SpiderStore
 import SpiderSync
 import SwiftUI
 
-/// Three floating panes on a soft gradient: sidebar, message list, reader. The title bar is
-/// hidden; the traffic lights sit inside the sidebar pane.
+/// One flat window in three panes split by hairlines: sidebar, message list, reader. The title
+/// bar is hidden; the traffic lights sit inside the sidebar pane.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -12,24 +12,25 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        ZStack {
-            Theme.windowGradient.ignoresSafeArea()
-            HStack(spacing: 10) {
-                if !sidebarCollapsed {
+        HStack(spacing: 0) {
+            if !sidebarCollapsed {
+                HStack(spacing: 0) {
                     SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
-                        .frame(width: 280)
-                        .card(Theme.sidebarCard)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+                        .frame(width: 250)
+                        .pane(Theme.sidebarCard)
+                    Hairline(vertical: true)
                 }
-                MessageListView(sidebarCollapsed: sidebarCollapsed,
-                                expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
-                    .frame(minWidth: 320, idealWidth: 390, maxWidth: 440)
-                    .card()
-                ReaderView()
-                    .frame(minWidth: 420, maxWidth: .infinity)
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
-            .padding(10)
+            MessageListView(sidebarCollapsed: sidebarCollapsed,
+                            expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
+                .frame(minWidth: 320, idealWidth: 380, maxWidth: 430)
+                .pane()
+            Hairline(vertical: true)
+            ReaderView()
+                .frame(minWidth: 420, maxWidth: .infinity)
         }
+        .background(Theme.window)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, _ in
             // Read and clear it first: with two main windows open, only one of them may answer.
@@ -93,7 +94,7 @@ struct SidebarView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(spacing: 2) {
                     SidebarRow(icon: .symbol("tray.2.fill", Theme.accent), title: "All inboxes",
                                subtitle: "\(model.accounts.count) account\(model.accounts.count == 1 ? "" : "s")",
                                count: model.unread[.allInboxes] ?? 0, countIsUnread: true,
@@ -124,25 +125,21 @@ struct SidebarView: View {
                     if !model.scheduled.isEmpty { scheduledBlock }
                     if !model.drafts.isEmpty { draftsBlock }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 44)  // room for the traffic lights
+                .padding(.horizontal, 8)
+                .padding(.top, 40)  // room for the traffic lights
             }
-            Divider()
-            HStack {
-                Button(action: collapse) {
-                    Image(systemName: "chevron.left.2").frame(width: 30, height: 30)
-                        .background(Theme.card, in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
-                }
-                .buttonStyle(.plain).help("Hide sidebar")
-                Spacer()
+            Hairline()
+            HStack(spacing: 8) {
                 Button { compose() } label: {
-                    Image(systemName: "plus").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 36, height: 36).background(Theme.accent, in: .circle)
+                    Label("New Message", systemImage: "square.and.pencil")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).frame(height: 30)
+                        .background(Theme.accent, in: .rect(cornerRadius: Theme.rowRadius))
                 }
                 .buttonStyle(.plain).help("New message (⌘N)").disabled(model.accounts.isEmpty)
+                IconButton(systemImage: "sidebar.left", help: "Hide sidebar", action: collapse)
             }
-            .padding(12)
+            .padding(10)
         }
     }
 
@@ -292,15 +289,15 @@ struct SidebarRow: View {
             Image(systemName: name).font(.system(size: compact ? 13 : 17)).foregroundStyle(color)
         case .account(let account, let color):
             ZStack {
-                Circle().fill(color)
+                RoundedRectangle(cornerRadius: 8).fill(color)
                 Text(String((account.displayName == account.email ? account.email : account.displayName).prefix(1)).uppercased())
-                    .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 30, height: 30)
         case .addAccount:
             Image(systemName: "plus").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 34, height: 34)
-                .overlay(Circle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(.secondary))
+                .frame(width: 30, height: 30)
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(.secondary))
         }
     }
 }
