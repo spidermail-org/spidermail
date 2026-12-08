@@ -13,6 +13,8 @@ npx eslint app components lib
 
 ## Rules that are the product, not style
 
+- **Paddle only on request.** `/pricing` loads Paddle's script when the visitor presses Buy and not
+  before. The footer and `/privacy` say so; keep it that way.
 - **One third-party request: Webyz analytics** (the script tag in `app/layout.tsx`, added 2026-12-02 at
   the owner's request; cookieless, honours Do Not Track). It is on the website only: the app has no
   analytics. Nothing else from another server: no webfonts (system stack only), no CDN, no embeds. The
@@ -29,12 +31,49 @@ npx eslint app components lib
   yet" instead of a dead link. The card says "notarized by Apple" for every entry, so an unnotarized
   entry would make it lie.
 
+## Payments (Paddle, one-time purchase in tiers)
+
+The app is free for 7 days, then needs a licence key (`License` in the app's SpiderSync). The site
+sells the key. Facts about Paddle's API were read from developer.paddle.com on 2026-12-08; re-check
+before changing `lib/paddle.ts` or `components/BuyButton.tsx`.
+
+- **Tiers** (`lib/pricing.ts`): `PRICING_TIERS` JSON in the server's `.env.local`, cheapest first, last
+  one without a seat limit. Each tier is its own Paddle price. No price is written in code. `usd` is
+  what the page prints and the Paddle price is what is charged: change both together. When a tier
+  sells out, archive its price in Paddle (the client token is public, so an active cheap price could
+  still be bought directly).
+- **Count** (`lib/sales.ts`): transaction IDs of completed licence sales in `/data/sales.json` on the
+  `data` volume. Added by the webhook and by `/api/license`, by ID, so never twice. Refunds are not
+  subtracted. Paddle's list API has no price filter and the account sells another app, which is why
+  the count is kept here.
+- **Checkout** (`components/BuyButton.tsx`): Paddle.js is fetched from cdn.paddle.com only when Buy
+  is pressed, then an overlay checkout opens for the current tier's price. On `checkout.completed`
+  the buyer is sent to `/license?txn=...`.
+- **Key** (`/api/license`, `lib/license.ts`): asks Paddle whether the transaction is a paid purchase
+  of one of our prices, then signs `{v, txn, at}` with Ed25519. Nothing is stored; the receipt's
+  transaction ID gets the key again. No email is sent by us.
+- **Webhook** (`/api/paddle/webhook`): `transaction.completed` only; verifies `Paddle-Signature`
+  (HMAC-SHA256 of `ts:rawBody`, 5 minute window), then confirms with Paddle's API before counting.
+- **Server-only settings** in `.env.local` (runtime, through `env_file`): `PADDLE_ENV` (sandbox or
+  live), `PADDLE_CLIENT_TOKEN`, `PADDLE_API_KEY` (needs transaction.read), `PADDLE_WEBHOOK_SECRET`,
+  `PRICING_TIERS`, `LICENSE_PRIVATE_KEY`. Never commit, print or paste them. The key pair comes from
+  `node scripts/make-license-keypair.mjs >> .env.local` (it refuses to print the private half on
+  screen); the public half goes into the app's `App/Signing.xcconfig`. Losing the private key means
+  no new keys; replacing it invalidates every key sold.
+- Unset or malformed settings fail closed: `/pricing` says prices are not set, or that buying is not
+  open, and `/api/license` answers "unavailable".
+- Not verified yet: a real sandbox purchase end to end, the cookies Paddle's checkout sets, and
+  whether Paddle's receipt prints the transaction ID in the `txn_` form.
+
 ## Layout
 
 ```
 app/page.tsx          hero (window drawing, four facts), privacy (ledger + claim cards), features, extras
                       (terminal, AI, agents), FAQ, details + download card
 app/download/         per request: 307 to /releases/<newest dmg>, or "not published yet"
+app/pricing/          the tiers with real counts, the Buy button, payment FAQ (per request)
+app/license/          shows the key for ?txn=..., and a field to type a transaction ID
+app/api/license       the key for a paid transaction; app/api/paddle/webhook counts sales
 app/privacy/          the privacy policy; "Claims must be code" applies to every sentence, and UPDATED is the
                       date of the last text change
 app/api/health        container healthcheck

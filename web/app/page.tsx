@@ -24,7 +24,6 @@ export default async function Home() {
     downloadUrl: `${SITE_URL}/download`,
     applicationCategory: "CommunicationApplication",
     operatingSystem: "macOS 15 or later",
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
     ...(release ? { softwareVersion: release.version } : {}),
   };
   return (

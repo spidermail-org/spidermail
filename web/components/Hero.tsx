@@ -9,7 +9,7 @@ import WebBackdrop from "./WebBackdrop";
 /* Numbers the code backs: no telemetry code exists, dev/release.sh audits the four entitlements,
    the ledger keeps 30 days, Undo Send waits ten seconds. */
 const FACTS = [
-  { n: "0", label: "analytics, crash reports or accounts" },
+  { n: "0", label: "analytics, crash reports or accounts in the app" },
   { n: "4", label: "sandbox permissions, checked on every release" },
   { n: "30", label: "days of connection history, kept on your Mac" },
   { n: "10 s", label: "to take back a message you sent" },
@@ -40,8 +40,8 @@ export default function Hero({ release }: { release: Release | null }) {
         </div>
         <p className="type-body mt-5 text-[12.5px] text-ink-tertiary">
           {release
-            ? `Version ${release.version} · ${formatSize(release.size)} · macOS ${release.minimumSystem} or later · Free`
-            : "Free. Requires macOS 15 or later."}
+            ? `Version ${release.version} · ${formatSize(release.size)} · macOS ${release.minimumSystem} or later · Free for 7 days, then a one-time purchase`
+            : "Free for 7 days, then a one-time purchase. Requires macOS 15 or later."}
         </p>
         <div className="relative mx-auto mt-16 max-w-[1040px]">
           <div aria-hidden className="absolute inset-x-10 -top-6 -bottom-6 -z-10 rounded-[40px] bg-[#6b4ee6] opacity-30 blur-3xl" />

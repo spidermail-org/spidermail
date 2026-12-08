@@ -5,8 +5,8 @@ import { SOURCE_URL } from "@/lib/site";
 import { MarkIcon } from "./icons";
 
 const COLUMNS = [
-  { title: "Product", links: [["/#privacy", "Privacy"], ["/#features", "Features"], ["/#more", "Terminal, AI and agents"], ["/#download", "Download"]] },
-  { title: "Details", links: [["/#specs", "Requirements"], ["/#faq", "FAQ"], ["/privacy", "Privacy policy"]] },
+  { title: "Product", links: [["/#privacy", "Privacy"], ["/#features", "Features"], ["/#more", "Terminal, AI and agents"], ["/pricing", "Pricing"], ["/#download", "Download"]] },
+  { title: "Details", links: [["/#specs", "Requirements"], ["/#faq", "FAQ"], ["/license", "Find your licence key"], ["/privacy", "Privacy policy"]] },
 ];
 
 export default function Footer() {
@@ -19,10 +19,10 @@ export default function Footer() {
             Spider Mail
           </Link>
           <p className="type-body mt-4 max-w-[34ch] text-[13.5px] text-ink-secondary">
-            A private mail app for the Mac. Free, under GPL-3.0.
+            A private mail app for the Mac. A one-time purchase; the source is under GPL-3.0.
           </p>
           <p className="type-body mt-4 max-w-[34ch] text-[13px] text-ink-tertiary">
-            The app has no analytics. This website sets no cookies and counts visits with Webyz.
+            The app has no analytics. This website sets no cookies and counts visits with Webyz. Paddle&apos;s checkout loads only when you press Buy on the pricing page.
           </p>
         </div>
         {COLUMNS.map((c) => (

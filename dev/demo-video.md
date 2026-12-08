@@ -15,6 +15,8 @@ dev/run-demo.sh                                    # opens the app on the demo p
 - Two accounts appear: `alex@spider.test` (personal, 15 messages) and `alex@studio.test` (work, 3).
 - Opening a message marks it read. Run `python3 dev/seed-demo.py` again before every take, then
   quit and reopen the app with `dev/run-demo.sh`.
+- To record the first-launch steps, start it with `SPIDER_DEV_ONBOARDING=1 dev/run-demo.sh`. To see
+  the trial chip or the trial-ended screen, `SPIDER_DEV_LICENSE=trial` or `=expired` (Debug only).
 - Settings are shared with your normal app (undo window, AI, agents). Check Settings before recording
   if you changed any of them.
 
@@ -34,7 +36,7 @@ Record each shot as its own take if that is easier; they are cut together afterw
 
 | # | Seconds | What to do | What it shows |
 |---|---|---|---|
-| 1 | 0-4 | Start on All inboxes, Primary tab. Do nothing for two seconds. | The three panes, two accounts in one inbox |
+| 1 | 0-4 | Start on All inboxes, All tab. Do nothing for two seconds. | The three panes, two accounts in one inbox |
 | 2 | 4-8 | Click Updates, then Promos, then back to Primary. | Inbox tabs sorted on the Mac |
 | 3 | 8-13 | Click "Saturday ride". In a terminal you prepared beforehand, run `python3 dev/seed-demo.py arrive`. Wait for the new bubble. | Conversations as chat, mail arriving by push |
 | 4 | 13-20 | Type "Perfect. See you at 8." in the reply bar and send. Let the Undo bar run for three seconds. | Quick reply, Undo Send |

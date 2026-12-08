@@ -8,8 +8,8 @@ import SectionHeader from "./SectionHeader";
 const SPECS = [
   { label: "Requires", value: "macOS 15 or later" },
   { label: "Runs on", value: "Apple silicon and Intel" },
-  { label: "Price", value: "Free" },
-  { label: "Licence", value: "GPL-3.0" },
+  { label: "Price", value: "7-day free trial, then a one-time purchase" },
+  { label: "Source code", value: "GPL-3.0" },
   { label: "Accounts", value: "Gmail, and any IMAP and SMTP account" },
   { label: "Signing in", value: "An app password from your provider" },
   { label: "Your mail", value: "On this Mac, encrypted" },

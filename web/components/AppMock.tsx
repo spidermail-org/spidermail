@@ -50,6 +50,9 @@ function Sidebar() {
       {count ? <span className="font-semibold text-accent tabular-nums">{count}</span> : null}
     </div>
   );
+  const label = (text: string) => (
+    <p className="px-2.5 pt-3 pb-1 text-[9px] font-semibold tracking-wider text-ink-tertiary uppercase">{text}</p>
+  );
   return (
     <div className="pane hidden w-[170px] shrink-0 flex-col gap-0.5 rounded-[14px] bg-pane-alt p-2.5 md:flex">
       <div className="mb-3 flex gap-1.5 px-1 pt-1">
@@ -57,10 +60,12 @@ function Sidebar() {
         <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
         <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
       </div>
+      <div className="rounded-[9px] bg-accent py-1.5 text-center text-[12px] font-semibold text-white">New Message</div>
+      {label("Mailboxes")}
       {item("All inboxes", 2, true)}
       {item("Flagged")}
       {item("To Reply", 1)}
-      <div className="my-2 border-t" />
+      {label("Accounts")}
       {item("Personal", 2)}
       {item("Work")}
     </div>
@@ -71,7 +76,10 @@ function List() {
   return (
     <div className="pane flex w-full min-w-0 flex-col rounded-[14px] sm:w-[290px] sm:shrink-0">
       <div className="flex gap-1 border-b px-3 pt-3 pb-2 text-[11px] font-medium">
-        <span className="rounded-full bg-selection px-2.5 py-1 text-accent">Primary</span>
+        <span className="flex items-center gap-1.5 rounded-[8px] bg-selection px-2.5 py-1 text-accent">
+          All <span className="rounded-full bg-accent px-1.5 text-[9.5px] font-semibold text-white">2</span>
+        </span>
+        <span className="px-2.5 py-1 text-ink-tertiary">Primary</span>
         <span className="px-2.5 py-1 text-ink-tertiary">Updates</span>
         <span className="px-2.5 py-1 text-ink-tertiary">Promos</span>
       </div>
@@ -123,11 +131,19 @@ function Reader() {
   );
   return (
     <div className="pane relative hidden min-w-0 flex-1 flex-col rounded-[14px] sm:flex">
-      <div className="border-b px-5 py-3.5">
-        <p className="type-headline text-[15px]">Re: Saturday ride</p>
-        <p className="flex gap-1 text-[11px] text-ink-tertiary">
-          Tomas Oliveira, you · <Swap a="2 messages" b="3 messages" c="4 messages" />
-        </p>
+      <div className="flex items-center justify-between gap-3 border-b px-5 py-3.5">
+        <div className="min-w-0">
+          <p className="type-headline truncate text-[15px]">Re: Saturday ride</p>
+          <p className="flex gap-1 text-[11px] text-ink-tertiary">
+            Tomas Oliveira, you · <Swap a="2 messages" b="3 messages" c="4 messages" />
+          </p>
+        </div>
+        {/* The reader's tool strip: archive, trash, flag, read, snooze, AI, more. Shapes only. */}
+        <div aria-hidden className="hidden shrink-0 items-center gap-1 rounded-[9px] bg-field px-1.5 py-1.5 lg:flex">
+          {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+            <span key={i} className={`h-3.5 w-3.5 rounded-[4px] ${i === 5 ? "bg-accent/60" : "bg-ink-tertiary/35"}`} />
+          ))}
+        </div>
       </div>
       <div className="flex flex-1 flex-col gap-2.5 px-5 py-4">
         {theirs("Anyone up for a long one on Saturday? Thinking the lake loop.", "8:20")}
@@ -162,7 +178,7 @@ export default function AppMock() {
   return (
     <div
       role="img"
-      aria-label="The Spider Mail window: a sidebar with All inboxes, Flagged and To Reply; a conversation list with Primary, Updates and Promos tabs; and a conversation shown as chat bubbles with a reply field. It plays a short loop: a reply arrives, an answer is typed and sent, an Undo bar runs down, and the answer joins the conversation."
+      aria-label="The Spider Mail window: a sidebar with All inboxes, Flagged and To Reply; a New Message button; a conversation list with All, Primary, Updates and Promos tabs; and a conversation shown as chat bubbles with a reply field. It plays a short loop: a reply arrives, an answer is typed and sent, an Undo bar runs down, and the answer joins the conversation."
       className="app-light wash flex gap-2.5 demo-window rounded-[22px] border border-white/60 p-2.5 text-left shadow-[0_40px_100px_-20px_rgba(20,10,60,0.55)] ring-1 ring-black/10"
     >
       <Sidebar />

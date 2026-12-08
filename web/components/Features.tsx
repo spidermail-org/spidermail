@@ -12,7 +12,7 @@ const F = {
   undo: { icon: UndoIcon, title: "Undo Send, and undo everything else", body: "Ten seconds to take a message back. Archive, delete and move wait ten seconds too (you can set 5 to 60), so undo is real, not a second request to the server." },
   inboxes: { icon: InboxesIcon, title: "All your accounts in one inbox", body: "Gmail and any IMAP account side by side, in one All inboxes view or one at a time. Drafts are kept on your server too, so they are there on your other devices." },
   search: { icon: SearchIcon, title: "Search that reaches the server", body: "Instant results from mail on this Mac, then your server is searched for older mail that was never downloaded." },
-  unsubscribe: { icon: UnsubscribeIcon, title: "Unsubscribe in one click", body: "Using the standard one-click method where a sender supports it, and a warning before any unsubscribe page opens in your browser." },
+  unsubscribe: { icon: UnsubscribeIcon, title: "Unsubscribe in one click", body: "An Unsubscribe button sits at the top of mail from mailing lists. It uses the standard one-click method where a sender supports it, and warns you before any unsubscribe page opens in your browser." },
   keys: { icon: KeyboardIcon, title: "Built for the keyboard", body: "j and k to move, and Gmail-style keys for archive, reply and the rest, without ever firing while you type." },
 };
 
@@ -51,7 +51,7 @@ function TabsDrawing() {
   return (
     <div>
       <div className="flex gap-1 text-[12px] font-medium">
-        <span className="rounded-full bg-selection px-3 py-1 text-accent">Primary</span>
+        <span className="rounded-[8px] bg-selection px-3 py-1 text-accent">Primary</span>
         <span className="px-3 py-1 text-ink-tertiary">Updates</span>
         <span className="px-3 py-1 text-ink-tertiary">Promos</span>
       </div>

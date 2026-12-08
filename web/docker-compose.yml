@@ -17,8 +17,19 @@ services:
         NEXT_PUBLIC_DOWNLOADS_OPEN: ${NEXT_PUBLIC_DOWNLOADS_OPEN:-}
     container_name: spidermail
     restart: unless-stopped
+    # Server-side settings read at request time (prices, Paddle keys, the licence signing key).
+    # They live only in .env.local on the server; see CLAUDE.md "Payments".
+    env_file:
+      - path: .env.local
+        required: false
+    # The count of licences sold (lib/sales.ts), which must survive rebuilds.
+    volumes:
+      - data:/data
     networks:
       - proxy
+
+volumes:
+  data:
 
 networks:
   proxy:

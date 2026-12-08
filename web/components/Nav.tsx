@@ -7,6 +7,7 @@ import { MarkIcon } from "./icons";
 const LINKS = [
   { href: "/#privacy", label: "Privacy" },
   { href: "/#features", label: "Features" },
+  { href: "/pricing", label: "Pricing" },
   { href: "/#faq", label: "FAQ" },
   { href: "/#specs", label: "Requirements" },
 ];

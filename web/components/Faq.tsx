@@ -5,7 +5,8 @@ import SectionHeader from "./SectionHeader";
 
 /* Answers are the app's behaviour, like everything else on this page. Plain <details>: no script. */
 const QUESTIONS = [
-  { q: "Is it really free?", a: "Yes. Spider Mail is free and its code is licensed under GPL-3.0. There is no paid tier and no account to create." },
+  { q: "What does it cost?", a: "The app is free to use for 7 days. After that it is a one-time purchase, with no subscription and no account to create; the pricing page has the current price. The code is licensed under GPL-3.0, and a build you make from it yourself needs no licence key." },
+  { q: "Does the app contact you to check my licence?", a: "No. A licence key is a signed text. The app checks the signature on your Mac and makes no connection to do it." },
   { q: "Which mail accounts work?", a: "Gmail, and any account that offers IMAP and SMTP. You sign in with an app password from your provider." },
   { q: "Where is my mail kept?", a: "On your Mac, in one encrypted database whose key is in your Keychain, and on your mail server as with any IMAP app. We run no server that your mail passes through." },
   { q: "How do I see what the app connects to?", a: "Open Window > Network Activity. Each connection is listed with its time, its reason and the server, and the list is kept on your Mac for 30 days." },

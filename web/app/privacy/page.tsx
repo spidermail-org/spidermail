@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   Change the app's behaviour and this page changes with it, like components/Privacy.tsx.
   UPDATED is the date of the last change to the text, not of the last deploy.
 */
-const UPDATED = "2 December 2026";
+const UPDATED = "8 December 2026";
 
 /*
   The contact line as raw HTML, only so it can carry Cloudflare's email_off comments: without them
@@ -224,7 +224,37 @@ export default function PrivacyPolicy() {
               Deleting the app, its folder in your Library and its Keychain items (they start with
               &quot;com.nihaln.spidermail&quot;) removes everything it stored.
             </li>
-            <li>There is nothing to ask us to delete, because we hold nothing.</li>
+            <li>
+              There is nothing from the app to ask us to delete, because we receive nothing from it. If you bought a licence,
+              see the next section.
+            </li>
+          </List>
+        </Section>
+
+        <Section id="licence" title="Buying a licence">
+          <p>
+            After a 7-day trial the app asks for a licence key. Neither the trial nor the key involves a connection: the
+            date the trial started and your key are kept in your macOS Keychain, and a key is checked on your Mac by its
+            signature. The app never tells us that it is installed, running, on trial or licensed.
+          </p>
+          <List>
+            <li>
+              <strong className="text-ink">Who takes the payment:</strong> Paddle, as the merchant of record. Your name, email
+              address, payment details and country go to Paddle under Paddle&apos;s privacy policy. We never receive your card
+              details.
+            </li>
+            <li>
+              <strong className="text-ink">What this website keeps:</strong> the transaction IDs of completed purchases, to count
+              how many licences have been sold. No name, address or email is stored with them.
+            </li>
+            <li>
+              <strong className="text-ink">What is in a key:</strong> the transaction ID of your purchase and the day the key was
+              made. Nothing else, and nothing about your Mac.
+            </li>
+            <li>
+              <strong className="text-ink">Getting your key again:</strong> the licence page asks Paddle whether the transaction
+              ID you enter is a paid purchase and, if so, makes the key again. Keys are not stored on this website.
+            </li>
           </List>
         </Section>
 
@@ -234,12 +264,18 @@ export default function PrivacyPolicy() {
             and it contacts this website only when you choose Check for Updates.
           </p>
           <p>
-            This site sets no cookies. It counts visits with Webyz, an analytics service: one script is loaded from
+            This site itself sets no cookies. It counts visits with Webyz, an analytics service: one script is loaded from
             api.webyz.io, and it sends the page address, the page title, the page you came from, your browser&apos;s
             language and your screen size, how long the page was visible and how far you scrolled, and it records clicks on
             links to other sites and on file downloads. Webyz
             receives your IP address with each request, as any server does. The script stores nothing in your browser
-            and sends nothing when your browser has Do Not Track turned on. Nothing else is loaded from another server.
+            and sends nothing when your browser has Do Not Track turned on.
+          </p>
+          <p>
+            One more thing can load, and only if you ask for it: pressing Buy on the pricing page loads Paddle&apos;s
+            checkout from cdn.paddle.com. From then on Paddle runs the payment form and may set its own cookies, under
+            Paddle&apos;s privacy policy. Until you press that button nothing is loaded from Paddle. Nothing else is loaded
+            from another server.
           </p>
           <p>
             The site is served through Cloudflare, a
