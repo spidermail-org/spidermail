@@ -89,9 +89,10 @@ export default function PrivacyPolicy() {
               token, and afterwards renews that token with Google or Microsoft by itself whenever it expires.
             </li>
             <li>
-              <strong className="text-ink">Image servers, for senders you approved.</strong> If you told the app to always load
+              <strong className="text-ink">Image servers, if you switched that on.</strong> If you told the app to always load
               images from a sender, opening a message from that sender loads its images, provided your mail provider has
-              authenticated the message.
+              authenticated the message. A setting that is off unless you turn it on does the same for every message
+              your mail provider has authenticated.
             </li>
           </List>
           <p>Only when you ask each time, it also connects to:</p>

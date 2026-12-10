@@ -113,13 +113,13 @@ struct OnboardingView: View {
             heading("What it does with your mail", "Four things that stay true, and where to check them.")
             VStack(spacing: 0) {
                 promiseRow("server.rack", "Talks to your mail provider",
-                           "Nothing else is contacted unless you click something that needs it, such as a link or Load Images.")
+                           "Nothing else is contacted unless you click something that needs it, such as a link or Load Images, or switch it on in Settings.")
                 Rectangle().fill(Theme.cardBorder).frame(height: 1).padding(.leading, 52)
                 promiseRow("lock", "Keeps mail encrypted on this Mac",
                            "There is no Spider Mail account and no server of ours. The key is in your Keychain.")
                 Rectangle().fill(Theme.cardBorder).frame(height: 1).padding(.leading, 52)
                 promiseRow("eye.slash", "Removes trackers",
-                           "Tracking pixels are taken out of messages, and remote images stay off until you load them.")
+                           "Tracking pixels are taken out of messages, and remote images stay off unless you load them or turn them on in Settings.")
                 Rectangle().fill(Theme.cardBorder).frame(height: 1).padding(.leading, 52)
                 promiseRow("list.bullet.rectangle", "Shows its connections",
                            "Window › Network Activity lists every connection the app caused, with the reason.")

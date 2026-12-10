@@ -20,7 +20,7 @@ const CLAIMS = [
   {
     icon: NoSignalIcon,
     title: "Nothing behind your back",
-    body: "No analytics, no crash reporter, no account, no read receipts. On its own the app connects only to your mail provider. Anything else happens when you ask for it: a message's images, a one-click unsubscribe, or an AI provider you set up yourself (AI is off until you turn it on). Each of those is listed in the network ledger.",
+    body: "No analytics, no crash reporter, no account, no read receipts. On its own the app connects only to your mail provider. Anything else happens when you ask for it or switch it on: a message's images, a one-click unsubscribe, or an AI provider you set up yourself (AI is off until you turn it on). Each of those is listed in the network ledger.",
   },
   {
     icon: LockIcon,
@@ -30,7 +30,7 @@ const CLAIMS = [
   {
     icon: EyeOffIcon,
     title: "Remote images off, trackers gone",
-    body: "Messages open with remote content blocked, so a sender cannot tell when you read them. Tracking pixels are removed even when you choose Load Images, and web pages are never fetched in the background.",
+    body: "Messages open with remote content blocked unless you change that in Settings, so a sender cannot tell when you read them. Tracking pixels are removed even when you choose Load Images, and web pages are never fetched in the background.",
   },
   {
     icon: LinkIcon,

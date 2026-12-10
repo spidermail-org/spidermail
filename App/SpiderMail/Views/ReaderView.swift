@@ -156,6 +156,9 @@ struct ReaderView: View {
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .help("This sender's verified mail loads remote images. Trackers are still removed.")
+        } else if model.imageState == .loadedVerified {
+            Chip(text: "Images on · verified sender", systemImage: "photo.badge.checkmark")
+                .help("Your mail provider confirmed this message is from its sender, and Settings > Privacy loads images for such mail. Trackers are still removed.")
         } else if body.remoteBlocked > 0 {
             Menu {
                 Button("Load Images") { model.loadRemoteContent() }

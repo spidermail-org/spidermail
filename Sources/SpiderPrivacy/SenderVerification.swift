@@ -11,6 +11,26 @@ import Foundation
 ///
 /// Known limit: a server that adds no Authentication-Results leaves the sender's own (possibly
 /// forged) header on top. Mainstream providers all add one.
+/// Whether a message's remote images load on their own when it is opened.
+public enum ImagePolicy: Equatable, Sendable {
+    /// Stay blocked until Load Images.
+    case blocked
+    /// Load: the sender is on the user's list and the message is authenticated as theirs.
+    case loadForSender
+    /// Load: the user chose "verified senders" and the message is authenticated.
+    case loadVerified
+    /// Blocked, and worth saying why: the sender is on the list but this message is not authenticated.
+    case senderNotVerified
+
+    /// A message that is not authenticated never loads on its own, whatever the settings.
+    public static func decide(senderAllowed: Bool, loadVerified: Bool, authenticated: Bool) -> ImagePolicy {
+        if authenticated {
+            return senderAllowed ? .loadForSender : (loadVerified ? .loadVerified : .blocked)
+        }
+        return senderAllowed ? .senderNotVerified : .blocked
+    }
+}
+
 public enum SenderVerification {
     public static func isAuthenticated(rawMessage: Data, fromAddress: String) -> Bool {
         guard let domain = fromAddress.split(separator: "@").last.map({ $0.lowercased() }), !domain.isEmpty,

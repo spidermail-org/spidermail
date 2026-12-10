@@ -81,8 +81,17 @@ final class AppModel {
         case loadedForSender
         /// The sender is on the allow list, but this message is not authenticated as theirs.
         case senderNotVerified
+        /// Loaded on its own: "verified senders" is on in Settings and the provider authenticated it.
+        case loadedVerified
     }
     private(set) var imageState: ImageState = .blocked
+
+    /// Settings > Privacy: load remote images on their own for mail the receiving provider
+    /// authenticated. Off unless the user turns it on.
+    static let loadVerifiedImagesKey = "loadVerifiedImages"
+    var loadVerifiedImages = UserDefaults.standard.bool(forKey: AppModel.loadVerifiedImagesKey) {
+        didSet { UserDefaults.standard.set(loadVerifiedImages, forKey: Self.loadVerifiedImagesKey) }
+    }
 
     /// The file Quick Look is showing (set by `quickLook`, cleared when the panel closes).
     var previewURL: URL? {
@@ -1754,15 +1763,19 @@ final class AppModel {
         if body?.remoteBlocked == 0 { imageState = .loadedOnce }
     }
 
-    /// Images load on their own only for a sender you allowed, and only when the receiving
-    /// provider authenticated the message as theirs (a From line alone is easy to forge).
+    /// Images load on their own only when the receiving provider authenticated the message
+    /// (a From line alone is easy to forge), and then only for a sender you allowed or, with
+    /// "verified senders" on in Settings, for any such message. See `ImagePolicy`.
     private func applyImagePreference(for message: StoredMessage, body: StoredBody) {
-        guard body.remoteBlocked > 0, (try? store?.imagesAllowed(from: message.fromAddress)) == true else { return }
-        if SenderVerification.isAuthenticated(rawMessage: body.raw, fromAddress: message.fromAddress) {
-            renderWithRemoteContent()
-            imageState = .loadedForSender
-        } else {
-            imageState = .senderNotVerified
+        guard body.remoteBlocked > 0 else { return }
+        let allowed = (try? store?.imagesAllowed(from: message.fromAddress)) == true
+        guard allowed || loadVerifiedImages else { return }
+        let authenticated = SenderVerification.isAuthenticated(rawMessage: body.raw, fromAddress: message.fromAddress)
+        switch ImagePolicy.decide(senderAllowed: allowed, loadVerified: loadVerifiedImages, authenticated: authenticated) {
+        case .blocked: break
+        case .loadForSender: renderWithRemoteContent(); imageState = .loadedForSender
+        case .loadVerified: renderWithRemoteContent(); imageState = .loadedVerified
+        case .senderNotVerified: imageState = .senderNotVerified
         }
     }
 

@@ -134,6 +134,10 @@ struct SettingsView: View {
             }
         case .privacy:
             Section("Images") {
+                Toggle("Load images from verified senders", isOn: Binding(
+                    get: { model.loadVerifiedImages }, set: { model.loadVerifiedImages = $0 }))
+                Text("Off: every message opens with remote images blocked. On: images load on their own when your mail provider confirms the message is really from its sender; other mail stays blocked. Loading an image tells its server that you opened the message, and known tracking pixels are removed either way.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if imageSenders.isEmpty {
                     Text("No senders yet. In a message, open the Images menu and choose Always Load Images.")
                         .font(.caption).foregroundStyle(.secondary)

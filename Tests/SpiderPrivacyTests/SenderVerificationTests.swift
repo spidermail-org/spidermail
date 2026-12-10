@@ -65,4 +65,14 @@ import Testing
         #expect(!verified("mx.example; dkim=pass header.d=bank.example; dmarc=fail header.from=bank.example"))
         #expect(!verified("mx.example; dkim=pass (unclosed header.d=bank.example"))
     }
+
+    @Test func imagesLoadOnTheirOwnOnlyForAuthenticatedMail() {
+        typealias P = ImagePolicy
+        #expect(P.decide(senderAllowed: false, loadVerified: false, authenticated: true) == .blocked)     // the default
+        #expect(P.decide(senderAllowed: false, loadVerified: true, authenticated: true) == .loadVerified)
+        #expect(P.decide(senderAllowed: false, loadVerified: true, authenticated: false) == .blocked)     // forged or unsigned
+        #expect(P.decide(senderAllowed: true, loadVerified: false, authenticated: true) == .loadForSender)
+        #expect(P.decide(senderAllowed: true, loadVerified: true, authenticated: true) == .loadForSender)
+        #expect(P.decide(senderAllowed: true, loadVerified: true, authenticated: false) == .senderNotVerified)
+    }
 }
