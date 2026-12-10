@@ -63,7 +63,7 @@ struct OnboardingView: View {
 
     var body: some View {
         ZStack {
-            Theme.windowGradient.ignoresSafeArea()
+            WindowBackground().ignoresSafeArea()
             VStack(spacing: 0) {
                 Spacer(minLength: 40)
                 Group {

@@ -6,26 +6,43 @@ enum Theme {
     static let windowGradient = LinearGradient(
         colors: [Color(light: 0xF3EEF7, dark: 0x0C0C0C), Color(light: 0xE7EEFB, dark: 0x101010)],
         startPoint: .topLeading, endPoint: .bottomTrailing)
-    static let card = Color(light: 0xFFFFFF, dark: 0x191919)
-    static let sidebarCard = Color(light: 0xF6F6F8, dark: 0x141414)
+    /// Panes are see-through on a glass window, so the blurred desktop shows in them too.
+    static var card: Color { ThemeSettings.shared.background == .glass ? solidCard.opacity(0.72) : solidCard }
+    static var sidebarCard: Color { ThemeSettings.shared.background == .glass ? solidSidebarCard.opacity(0.6) : solidSidebarCard }
+    private static let solidCard = Color(light: 0xFFFFFF, dark: 0x191919)
+    private static let solidSidebarCard = Color(light: 0xF6F6F8, dark: 0x141414)
     static let cardBorder = Color(light: 0xE4E4EA, dark: 0x2B2B2B)
-    static let selection = Color(light: 0xE6E0FB, dark: 0x2D2544)
+    /// Background of selected rows and active buttons: a soft wash of the accent.
+    static var selection: Color { ThemeSettings.shared.accent.selection }
     static let hover = Color(light: 0xEEEEF3, dark: 0x242424)
     static let field = Color(light: 0xF4F4F6, dark: 0x202020)
-    /// The icon's violet (design/icon/make-icon.py). Change both together, and web/app/globals.css.
-    static let accent = Color(light: 0x6B4EE6, dark: 0x9C82F0)
+    /// Buttons, selection and unread marks. The user's choice (Settings > General); the default
+    /// is the icon's violet (`AccentChoice.violet`).
+    static var accent: Color { ThemeSettings.shared.accent.color }
     static let flag = Color(light: 0xF2A000, dark: 0xFFB524)
     static let secondaryText = Color(nsColor: .secondaryLabelColor)
 
     static let cardRadius: CGFloat = 18
     static let rowRadius: CGFloat = 12
 
-    /// One colour per account, in account order.
+    /// Colours an account can wear. By default accounts take them in order; Settings >
+    /// Appearance lets each account pick one. New colours go at the end: choices are stored by position.
     static let accountColors: [Color] = [
         Color(light: 0x7B5CD6, dark: 0x9C82F0), Color(light: 0x1F7AEC, dark: 0x4A9BFF), Color(light: 0xE8893B, dark: 0xF5A05A),
         Color(light: 0x2BA36B, dark: 0x45C487), Color(light: 0xD8487A, dark: 0xEE6B97), Color(light: 0x1C9AA6, dark: 0x3CC0CB),
+        Color(light: 0xD93F3F, dark: 0xF06A6A), Color(light: 0x6B6B73, dark: 0x9A9AA3),
     ]
+    static let accountColorNames = ["Violet", "Blue", "Orange", "Green", "Pink", "Teal", "Red", "Graphite"]
     static func accountColor(_ index: Int) -> Color { accountColors[index % accountColors.count] }
+    /// The colour the user chose for this account, else the one for its position.
+    static func accountColor(for accountID: String, position: Int) -> Color {
+        accountColor(ThemeSettings.shared.accountColors[accountID] ?? position)
+    }
+
+    /// Multipliers for the text of the message list and of messages in the reader.
+    static var listScale: CGFloat { ThemeSettings.shared.listTextSize.scale }
+    static var messageScale: CGFloat { ThemeSettings.shared.messageTextSize.scale }
+    static var compactList: Bool { ThemeSettings.shared.density == .compact }
 
     /// Soft, stable avatar background for a sender (same address, same colour).
     static func avatarColor(for key: String) -> Color {
@@ -261,4 +278,186 @@ enum AppAppearance: String, CaseIterable, Identifiable {
     @MainActor static func applyStored() {
         (UserDefaults.standard.string(forKey: key).flatMap(AppAppearance.init) ?? .system).apply()
     }
+}
+
+/// Accent colours offered in Settings > General. Each has a light and a dark value chosen so
+/// white text on it (Send, selected tab counts) stays readable; that is why there is no yellow.
+enum AccentChoice: String, CaseIterable, Identifiable {
+    case violet, system, blue, pink, red, orange, green, teal, graphite
+    static let key = "accentColor"
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .violet: "Violet (Spider Mail)"
+        case .system: "macOS accent colour"
+        default: rawValue.capitalized
+        }
+    }
+
+    var color: Color {
+        switch self {
+        // The icon's violet (design/icon/make-icon.py). Change both together, and web/app/globals.css.
+        case .violet: Color(light: 0x6B4EE6, dark: 0x9C82F0)
+        case .system: Color(nsColor: .controlAccentColor)
+        case .blue: Color(light: 0x1F6FEB, dark: 0x4A9BFF)
+        case .pink: Color(light: 0xD8487A, dark: 0xEE6B97)
+        case .red: Color(light: 0xD93F3F, dark: 0xF06A6A)
+        case .orange: Color(light: 0xD9731A, dark: 0xF5A05A)
+        case .green: Color(light: 0x1F9D5B, dark: 0x45C487)
+        case .teal: Color(light: 0x1C8F9A, dark: 0x3CC0CB)
+        case .graphite: Color(light: 0x6B6B73, dark: 0x9A9AA3)
+        }
+    }
+
+    var selection: Color {
+        self == .violet ? Color(light: 0xE6E0FB, dark: 0x2D2544) : color.opacity(0.2)
+    }
+}
+
+/// What is behind the panes: the soft gradient, one flat colour, or the blurred desktop.
+enum WindowBackgroundStyle: String, CaseIterable, Identifiable {
+    case gradient, solid, glass
+    static let key = "windowBackground"
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+}
+
+/// How much room a conversation takes in the list. Compact drops the preview line and the
+/// chips and shrinks the picture, so about twice as many fit.
+enum ListDensity: String, CaseIterable, Identifiable {
+    case comfortable, compact
+    static let key = "listDensity"
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+}
+
+/// Text size steps, used separately for the message list and for messages in the reader.
+enum TextSize: String, CaseIterable, Identifiable {
+    case small, standard, large, larger
+    static let listKey = "listTextSize"
+    static let messageKey = "messageTextSize"
+    var id: String { rawValue }
+    var label: String { self == .standard ? "Default" : rawValue.capitalized }
+    var scale: CGFloat {
+        switch self {
+        case .small: 0.9
+        case .standard: 1
+        case .large: 1.15
+        case .larger: 1.3
+        }
+    }
+}
+
+/// The look the user chose, shared by every window. Views read it through `Theme` (accent,
+/// selection, card) and `WindowBackground`; because it is observable, they redraw when it changes.
+/// Changed only on the main thread, from Settings.
+@Observable final class ThemeSettings: @unchecked Sendable {
+    static let shared = ThemeSettings()
+
+    var accent: AccentChoice { didSet { UserDefaults.standard.set(accent.rawValue, forKey: AccentChoice.key) } }
+    var background: WindowBackgroundStyle { didSet { UserDefaults.standard.set(background.rawValue, forKey: WindowBackgroundStyle.key) } }
+    var density: ListDensity { didSet { UserDefaults.standard.set(density.rawValue, forKey: ListDensity.key) } }
+    var listTextSize: TextSize { didSet { UserDefaults.standard.set(listTextSize.rawValue, forKey: TextSize.listKey) } }
+    var messageTextSize: TextSize { didSet { UserDefaults.standard.set(messageTextSize.rawValue, forKey: TextSize.messageKey) } }
+    /// Account ID -> position in `Theme.accountColors`, for accounts whose colour was chosen.
+    var accountColors: [String: Int] { didSet { UserDefaults.standard.set(accountColors, forKey: Self.accountColorsKey) } }
+    static let accountColorsKey = "accountColors"
+
+    private init() {
+        let defaults = UserDefaults.standard
+        accent = defaults.string(forKey: AccentChoice.key).flatMap(AccentChoice.init) ?? .violet
+        background = defaults.string(forKey: WindowBackgroundStyle.key).flatMap(WindowBackgroundStyle.init) ?? .gradient
+        density = defaults.string(forKey: ListDensity.key).flatMap(ListDensity.init) ?? .comfortable
+        listTextSize = defaults.string(forKey: TextSize.listKey).flatMap(TextSize.init) ?? .standard
+        messageTextSize = defaults.string(forKey: TextSize.messageKey).flatMap(TextSize.init) ?? .standard
+        accountColors = (defaults.dictionary(forKey: Self.accountColorsKey) as? [String: Int]) ?? [:]
+    }
+}
+
+/// The window's background, as chosen in Settings. Put it behind a window's content.
+struct WindowBackground: View {
+    var body: some View {
+        switch ThemeSettings.shared.background {
+        case .gradient: Theme.windowGradient
+        case .solid: Color(light: 0xECECF1, dark: 0x0E0E0E)
+        case .glass:
+            // The desktop, blurred by macOS, with a little of the window colour over it so text
+            // on the panes keeps its contrast on a bright wallpaper.
+            ZStack {
+                BehindWindowBlur()
+                Color(light: 0xF1F1F5, dark: 0x0E0E0E).opacity(0.35)
+            }
+        }
+    }
+}
+
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// A row of colour dots; the chosen one is ringed.
+struct AccentPicker: View {
+    @Binding var selection: AccentChoice
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(AccentChoice.allCases) { choice in
+                Button { selection = choice } label: {
+                    ZStack {
+                        if choice == .system {
+                            // "Whatever macOS is set to": a colour wheel, as in System Settings.
+                            Circle().fill(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
+                        } else {
+                            Circle().fill(choice.color)
+                        }
+                    }
+                    .frame(width: 18, height: 18)
+                    .padding(3)
+                    .overlay(Circle().strokeBorder(selection == choice ? Color.primary.opacity(0.7) : .clear, lineWidth: 2))
+                    .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(choice.label)
+                .accessibilityAddTraits(selection == choice ? .isSelected : [])
+                .help(choice.label)
+            }
+        }
+    }
+}
+
+/// A row of account colour dots; the chosen one is ringed.
+struct AccountColorPicker: View {
+    let selected: Int
+    let choose: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(Theme.accountColors.indices, id: \.self) { index in
+                Button { choose(index) } label: {
+                    Circle().fill(Theme.accountColors[index])
+                        .frame(width: 16, height: 16)
+                        .padding(3)
+                        .overlay(Circle().strokeBorder(selected == index ? Color.primary.opacity(0.7) : .clear, lineWidth: 2))
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Theme.accountColorNames[index])
+                .accessibilityAddTraits(selected == index ? .isSelected : [])
+                .help(Theme.accountColorNames[index])
+            }
+        }
+    }
+}
+
+extension AppModel {
+    /// The account's colour: the one chosen in Settings > Appearance, else by position.
+    func accountColor(_ accountID: String) -> Color { Theme.accountColor(for: accountID, position: accountIndex(accountID)) }
 }

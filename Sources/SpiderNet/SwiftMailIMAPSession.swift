@@ -115,6 +115,14 @@ public final class SwiftMailIMAPSession: IMAPSession {
         return found.toArray().map(\.value)
     }
 
+    /// One of Gmail's own inbox tabs, asked with its search (`X-GM-RAW "category:social"`) on
+    /// this same connection. Gmail's label list (X-GM-LABELS) does not carry tabs: checked
+    /// against two real accounts on 2026-12-10, it returned only \\Important.
+    public func serverTab(_ tab: ServerTab, uids: ClosedRange<UInt32>) async throws -> Set<UInt32>? {
+        guard await server.supportsGmailExtensions else { return nil }
+        return Set(try await server.gmailRawSearch("category:\(tab.rawValue)", in: uids).toArray().map(\.value))
+    }
+
     public func fetchFlags(uids: ClosedRange<UInt32>) async throws -> [RemoteFlags] {
         try await server.fetchMessageInfos(uidRange: UID(uids.lowerBound)...UID(uids.upperBound), options: .uidFlagsOnly)
             .compactMap { info in

@@ -182,9 +182,11 @@ final class TerminalUI {
         case .char("c"): compose(nil)
         case .char("i"): if model.body?.remoteBlocked ?? 0 > 0 { notice = "Images are not shown in the terminal; open the message in the app to load them." }
         case .char("0"): if model.showsTabs { model.inboxTab = nil; selectFirstIfNeeded() }
-        case .char("1"): if model.showsTabs { model.inboxTab = .primary; selectFirstIfNeeded() }
-        case .char("2"): if model.showsTabs { model.inboxTab = .updates; selectFirstIfNeeded() }
-        case .char("3"): if model.showsTabs { model.inboxTab = .promos; selectFirstIfNeeded() }
+        case .char(let digit) where ("1"..."9").contains(digit):
+            // 1, 2, 3... pick the tabs in the order they are drawn.
+            if model.showsTabs, let n = digit.wholeNumberValue, n <= model.shownTabs.count {
+                model.inboxTab = model.shownTabs[n - 1]; selectFirstIfNeeded()
+            }
         default: break
         }
         quitAsked = false

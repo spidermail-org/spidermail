@@ -37,6 +37,51 @@ extension MailStore {
         }
     }
 
+    /// Tabs that have any mail in the given folders (Social and Forums show only when used).
+    public func categoriesPresent(inFolders folders: [(accountID: String, mailbox: String)]) throws -> Set<MailCategory> {
+        guard !folders.isEmpty else { return [] }
+        return try dbQueue.read { db in
+            var found = Set<MailCategory>()
+            // One index probe per folder and tab (`message_category`), not a scan of the folder.
+            for f in folders {
+                for c in MailCategory.allCases where !found.contains(c) {
+                    let hit = try Bool.fetchOne(db, sql: """
+                        SELECT EXISTS(SELECT 1 FROM message WHERE accountID = ? AND mailbox = ? AND category = ? AND hiddenByChange IS NULL)
+                        """, arguments: [f.accountID, f.mailbox, c.rawValue]) ?? false
+                    if hit { found.insert(c) }
+                }
+            }
+            return found
+        }
+    }
+
+    /// Sets the tabs the mail server reports for the messages of one folder in a UID range:
+    /// UIDs listed under a tab get it, every other message in the range is Primary. Senders you
+    /// moved yourself (`sender_category`) keep your choice. Returns how many rows changed.
+    @discardableResult
+    public func applyServerCategories(accountID: String, mailbox: String, uids: ClosedRange<Int64>,
+                                      _ byCategory: [MailCategory: Set<Int64>]) throws -> Int {
+        var target: [Int64: MailCategory] = [:]
+        // Fixed order, ending with Primary: a UID the server lists under Primary and another tab
+        // is Primary (that is where Gmail shows it), and any other overlap resolves the same way
+        // every time.
+        for c in MailCategory.allCases.reversed() { for uid in byCategory[c] ?? [] { target[uid] = c } }
+        return try dbQueue.write { db in
+            let corrected = Set(try String.fetchAll(db, sql: "SELECT address FROM sender_category"))
+            var changed = 0
+            for row in try Row.fetchAll(db, sql: """
+                SELECT id, uid, category, lower(fromAddress) AS sender FROM message
+                WHERE accountID = ? AND mailbox = ? AND uid BETWEEN ? AND ?
+                """, arguments: [accountID, mailbox, uids.lowerBound, uids.upperBound]) {
+                let wanted = target[row["uid"]] ?? .primary
+                guard wanted.rawValue != (row["category"] as String), !corrected.contains(row["sender"]) else { continue }
+                try db.execute(sql: "UPDATE message SET category = ? WHERE id = ?", arguments: [wanted.rawValue, row["id"] as Int64])
+                changed += 1
+            }
+            return changed
+        }
+    }
+
     /// Conversations waiting on you: the newest message overall (Sent included) is from someone
     /// else, the conversation is Primary, recent, and that message asks something.
     public func toReplyConversations(inFolders folders: [(accountID: String, mailbox: String)], myAddresses: [String],

@@ -26,6 +26,39 @@ import Testing
         NewMailNotices.worthNotifying(r, messages: ms, myAddresses: ["Me@Spider.test"], now: now).map(\.uid)
     }
 
+    func codeMail(_ uid: Int64, subject: String = "Your Northwind verification code", seen: Bool = false,
+                  category: MailCategory = .updates, age: TimeInterval = 30) -> StoredMessage {
+        var m = message(uid, from: "no-reply@northwind.example", seen: seen, category: category, age: age)
+        m.subject = subject
+        return m
+    }
+
+    @Test func freshMailInAnyTabIsACodeCandidateAndHintedSubjectsComeFirst() {
+        let found = NewMailNotices.possibleCodeMail(report([1, 2, 3, 4]), messages: [
+            message(3, age: 5), message(4, age: 6), codeMail(1), codeMail(2, subject: "482913 is your Northwind code", category: .primary),
+        ], now: now).map(\.uid)
+        #expect(found.count == NewMailNotices.codeLimit)
+        #expect(Set(found.prefix(2)) == [1, 2])   // the two whose subject says "code", before plain mail
+    }
+
+    /// Reported by the owner: the subject said nothing, the code was only in the text.
+    @Test func aCodeIsFoundFromTheTextWhenTheSubjectGivesNoHint() {
+        let text = "Hi,\n\nYour OTP is 678969. Please use this code to verify your account.\n\nThis OTP is valid for 5 minutes. Do not share it with anyone.\n\nRegards"
+        #expect(NewMailNotices.code(subject: "Hello", text: text) == "678969")
+        #expect(NewMailNotices.code(subject: "Lunch on Friday?", text: "Shall we say 1230 at the usual place?") == nil)
+    }
+
+    @Test func codeCandidatesMustBeFreshUnreadAndNew() {
+        func pickCodes(_ r: AccountSyncer.FolderReport, _ ms: [StoredMessage]) -> [Int64] {
+            NewMailNotices.possibleCodeMail(r, messages: ms, now: now).map(\.uid)
+        }
+        #expect(pickCodes(report([1]), [codeMail(1, age: 20 * 60)]).isEmpty)      // the code has expired by now
+        #expect(pickCodes(report([1]), [codeMail(1, seen: true)]).isEmpty)        // already read elsewhere
+        #expect(pickCodes(report([1], initial: true), [codeMail(1)]).isEmpty)     // first sync
+        #expect(pickCodes(report([2]), [codeMail(1)]).isEmpty)                    // not added by this sync
+        #expect(pickCodes(report([1, 2, 3, 4, 5]), (1...5).map { codeMail($0) }).count == NewMailNotices.codeLimit)
+    }
+
     @Test func newUnreadPrimaryFromSomeoneElse() {
         #expect(pick(report([1, 2]), [message(1), message(2, age: 10)]) == [2, 1])  // newest first
     }

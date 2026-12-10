@@ -191,6 +191,7 @@ public struct MailTools: MCPToolProvider {
         ]
         if let date = m.date { o["date"] = .string(Self.isoString(date)) }
         if m.hasAttachment == true { o["has_attachment"] = true }
+        if m.category != .primary { o["tab"] = .string(m.category.rawValue) }
         if !m.snippet.isEmpty { o["preview"] = .string(m.snippet) }
         return .object(o)
     }

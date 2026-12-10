@@ -17,9 +17,9 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "Vendor/GRDB"),  // GRDB 7.12.1 built against SQLCipher 4.20.0
-        // SwiftMail 1.18.0 (BSD-2-Clause): IMAP, SMTP and MIME. Pinned by commit because it pins
-        // swift-nio-imap by revision; see CLAUDE.md before bumping.
-        .package(url: "https://github.com/Cocoanetics/SwiftMail.git", revision: "3b09f6e7de8273c19fb5c8f296cd2bdecc55c99e"),
+        // SwiftMail 1.18.0 (BSD-2-Clause): IMAP, SMTP and MIME. A vendored copy with one addition
+        // (Gmail's X-GM-RAW search); what changed and how to update is in its Package.swift.
+        .package(path: "Vendor/SwiftMail"),
         // swift-log (Apache-2.0): already used by SwiftMail; we only configure its output.
         .package(url: "https://github.com/apple/swift-log.git", from: "1.11.0"),
         // SwiftSoup (MIT): HTML parsing for the privacy pipeline.

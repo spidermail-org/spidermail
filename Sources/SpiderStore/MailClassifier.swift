@@ -1,8 +1,19 @@
 import Foundation
 
-/// Inbox tabs.
+/// Inbox tabs. `social` and `forums` are only ever assigned by the mail server (Gmail's own
+/// tabs); the rules below sort into Primary / Updates / Promos.
 public enum MailCategory: String, Codable, Sendable, CaseIterable {
-    case primary, updates, promos
+    case primary, updates, promos, social, forums
+
+    public var title: String {
+        switch self {
+        case .primary: "Primary"
+        case .social: "Social"
+        case .promos: "Promos"
+        case .updates: "Updates"
+        case .forums: "Forums"
+        }
+    }
 }
 
 /// On-device, rule-based sorting into Primary / Updates / Promos. No model, no network:

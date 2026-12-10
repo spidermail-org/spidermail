@@ -14,7 +14,8 @@ public struct AIMail: Sendable, Equatable {
 
 /// The AI features, independent of the provider. Every answer is shown to you as text and never
 /// acts on anything, so an email that tries to instruct the model can at worst produce a wrong
-/// summary; it cannot send, move or delete mail.
+/// summary; it cannot send, move or delete mail. The chat (`MailChat.swift`) can end in a
+/// proposed change, which is a button the user has to press: still nothing acts on its own.
 public struct MailAI: Sendable {
     let provider: any AIProvider
 

@@ -28,7 +28,8 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
     /// Raw References header (v7) and the conversation this message belongs to.
     public var references: String?
     public var threadID: String?
-    /// Inbox tab (v8), decided on this Mac by MailClassifier.
+    /// Inbox tab (v8): the server's own tab where it has them (Gmail), else decided on this Mac
+    /// by MailClassifier.
     public var category: MailCategory = .primary
     /// v11: has attachments? From BODYSTRUCTURE at sync; nil = not known (synced before v11).
     public var hasAttachment: Bool?

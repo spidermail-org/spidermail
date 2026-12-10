@@ -55,8 +55,15 @@ public actor AccountSyncer {
         /// First sync of the folder, or a resync after UIDVALIDITY changed: what was added is
         /// existing mail, not new mail (nothing to notify about).
         public var isInitial = false
+        /// Messages whose tab was changed to the server's own (Gmail).
+        public var retabbed = 0
         public enum Check: Sendable, Equatable { case full, changedSince, unchanged }
     }
+
+    /// How often, and how long apart, a sync asks again for mail the server counted but did not hand over.
+    var arrivalRetries = 4
+    var arrivalRetryDelay: Duration = .milliseconds(500)
+    public func setArrivalRetry(count: Int, delay: Duration) { arrivalRetries = count; arrivalRetryDelay = delay }
 
     public enum SyncError: Error, Equatable {
         case unknownFolder(String)
@@ -92,7 +99,9 @@ public actor AccountSyncer {
         // "Never synced" is about the sync checkpoint, not about having rows: server search may
         // already have stored a few hits (and the UIDVALIDITY) for a folder nobody opened yet.
         var neverSynced = folder.lastSyncedAt == nil
+        SyncTrace.note("\(name): sync starts (has the connection)")
         let status = try await select(name)
+        SyncTrace.note("\(name): selected, \(status.messageCount) messages")
 
         if let known = folder.uidValidity, known != Int64(status.uidValidity) {
             // The server renumbered the folder: every local UID is meaningless now.
@@ -144,6 +153,7 @@ public actor AccountSyncer {
         }
 
         // 2. New mail: everything above the highest UID we hold, or the newest window on first sync.
+        var missedArrival = false
         let headers: [RemoteHeader]
         if report.check == .unchanged {
             headers = []
@@ -151,7 +161,22 @@ public actor AccountSyncer {
             let from = UInt32(high) + 1
             // uidNext == 0 means the server did not report it; ask for everything above `from`.
             let to = status.uidNext == 0 ? UInt32.max : status.uidNext &- 1
-            headers = from <= to ? try await session.fetchHeaders(uids: from...to) : []
+            var found = from <= to ? try await session.fetchHeaders(uids: from...to) : []
+            // Gmail counts a new message a few seconds before it can be fetched (seen on a real
+            // account: the count rose, UID FETCH gave nothing, and the mail showed only at the
+            // next sync). When the count says something arrived and nothing came, ask again,
+            // open-ended in case UIDNEXT was the stale part.
+            if Int64(status.messageCount) > folder.messageCount {
+                var tries = 0
+                while !found.contains(where: { !local.contains(Int64($0.uid)) }), tries < arrivalRetries {
+                    tries += 1
+                    try await Task.sleep(for: arrivalRetryDelay)
+                    found = try await session.fetchHeaders(uids: from...UInt32.max)
+                }
+                if tries > 0 { SyncTrace.note("\(name): counted but not fetchable at first; \(tries) more ask(s)") }
+                missedArrival = !found.contains { !local.contains(Int64($0.uid)) }
+            }
+            headers = found
         } else {
             headers = try await session.fetchNewestHeaders(count: initialWindow, messageCount: status.messageCount)
         }
@@ -170,13 +195,47 @@ public actor AccountSyncer {
             }
         }
 
+        // 4. The server's own inbox tabs (Gmail). New mail was sorted by our rules when stored;
+        // the server's answer replaces that. New mail is asked about on its own (a small UID
+        // range, and the questions stop as soon as every new message has a tab: usually one or
+        // two round trips, since this runs before the mail is shown). Everything held is asked
+        // once per connection (a message moved between tabs elsewhere is picked up then).
+        SyncTrace.note("\(name): \(fresh.count) new stored")
+        if folder.role == FolderRole.inbox.rawValue, !fresh.isEmpty || !tabbedFolders.contains(name) {
+            let wanted = tabbedFolders.contains(name) ? Set(fresh.map { Int64($0.uid) }) : local.union(fresh.map { Int64($0.uid) })
+            if let low = wanted.min(), let high = wanted.max() {
+                do {
+                    var remaining = wanted
+                    var byCategory: [MailCategory: Set<Int64>] = [:]
+                    var hasTabs = true
+                    for tab in ServerTab.askOrder where hasTabs && !remaining.isEmpty {
+                        guard let hits = try await session.serverTab(tab, uids: UInt32(low)...UInt32(high)) else { hasTabs = false; break }
+                        // The first tab to list a message keeps it, and Primary is asked first.
+                        let mine = Set(hits.map(Int64.init)).intersection(remaining)
+                        byCategory[Self.category(for: tab)] = mine
+                        remaining.subtract(mine)
+                    }
+                    if hasTabs {
+                        report.retabbed = try store.applyServerCategories(accountID: accountID, mailbox: name, uids: low...high, byCategory)
+                    }
+                    tabbedFolders.insert(name)
+                    SyncTrace.note("\(name): tabs read for \(wanted.count) message(s)")
+                } catch {
+                    // Not worth failing the sync: the mail keeps the tab our rules gave it, and
+                    // the next sync asks again.
+                }
+            }
+        }
+
         folder.uidValidity = Int64(status.uidValidity)
         folder.uidNext = Int64(status.uidNext)
         // While flag changes are queued, their server flags were skipped above; keep the old
         // checkpoint so the next sync asks for those changes again.
         let newCheckpoint = status.highestModSeq.map { Int64(clamping: $0) }
         folder.highestModSeq = shielded.isEmpty ? newCheckpoint : (fast != nil ? folder.highestModSeq : nil)
-        folder.messageCount = Int64(status.messageCount)
+        // A message that was counted but never came keeps the old count, so the next sync cannot
+        // call the folder unchanged and looks again.
+        if !missedArrival { folder.messageCount = Int64(status.messageCount) }
         folder.lastSyncedAt = Date()
         try store.saveFolder(folder)
         return report
@@ -256,6 +315,19 @@ public actor AccountSyncer {
         return reports
     }
 
+    /// Folders whose server tabs were read at least once by this syncer (one per connection).
+    var tabbedFolders: Set<String> = []
+
+    static func category(for tab: ServerTab) -> MailCategory {
+        switch tab {
+        case .primary: .primary
+        case .social: .social
+        case .promotions: .promos
+        case .updates: .updates
+        case .forums: .forums
+        }
+    }
+
     func stored(_ h: RemoteHeader, mailbox: String) -> StoredMessage {
         var m = StoredMessage(
             accountID: accountID, mailbox: mailbox, uid: Int64(h.uid), messageID: h.messageID,
@@ -287,6 +359,7 @@ public actor AccountSyncer {
                     continuation.yield(try await self.syncFolder(folder))
                     for await _ in watch.changes {
                         try Task.checkCancellation()
+                        SyncTrace.note("\(folder): the server signalled a change")
                         continuation.yield(try await self.syncFolder(folder))
                     }
                     continuation.finish()

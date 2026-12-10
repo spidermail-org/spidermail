@@ -108,8 +108,10 @@ export default function PrivacyPolicy() {
               <strong className="text-ink">An AI provider you set up yourself.</strong> AI features are off until you turn them
               on and choose a provider: the model built into your Mac, a model server on your own Mac, or a cloud provider with
               your own API key. Text is sent only when you click an AI action and never in the background. What is sent is
-              the conversation you are viewing, the draft text you asked it to rewrite or, for Ask AI, your question and up to
-              ten messages the app finds on your Mac for it. With a cloud provider, that text is handled under that
+              the conversation you are viewing, the draft text you asked it to rewrite or, for the chat (Ask AI), your question
+              and up to sixteen messages the app finds on your Mac for it. On a follow-up, the sender and subject lines of the messages the chat
+              already listed are sent too. If you ask the chat to archive, trash, flag or mark messages, nothing is changed
+              until you press the button it shows. With a cloud provider, that text is handled under that
               provider&apos;s terms, not ours.
             </li>
             <li>

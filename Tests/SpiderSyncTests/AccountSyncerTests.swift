@@ -15,6 +15,28 @@ actor FakeIMAPSession: IMAPSession {
     }
     /// Whether SELECT reports HIGHESTMODSEQ (off: like GreenMail, no CONDSTORE).
     var condStore = false
+    /// Gmail-style tabs: nil = the server has none. UIDs not listed are Primary.
+    var tabs: [UInt32: ServerTab]?
+    /// UIDs the server also reports under Primary, whatever other tab lists them.
+    var alsoPrimary: Set<UInt32> = []
+    func setAlsoPrimary(_ uids: Set<UInt32>) { alsoPrimary = uids }
+    var tabQueries = 0
+    var failTabQueries = 0
+    func setTabs(_ t: [UInt32: ServerTab]?) { tabs = t }
+    func setTabFailures(_ n: Int) { failTabQueries = n }
+    /// Every question asked, in order (tests check how few a new message costs).
+    var tabQuestions: [ServerTab] = []
+    func serverTab(_ tab: ServerTab, uids: ClosedRange<UInt32>) async throws -> Set<UInt32>? {
+        guard let tabs else { return nil }
+        if tab == .primary {  // the first question of each pass
+            tabQueries += 1
+            if failTabQueries > 0 { failTabQueries -= 1; throw InjectedFailure() }
+        }
+        tabQuestions.append(tab)
+        var out = Set(tabs.filter { $0.value == tab && uids.contains($0.key) && current.messages[$0.key] != nil }.keys)
+        if tab == .primary { out.formUnion(alsoPrimary.filter { uids.contains($0) && current.messages[$0] != nil }) }
+        return out
+    }
     func setCondStore(_ on: Bool) { condStore = on }
     private(set) var fullFlagFetches = 0
     private(set) var changedSinceFetches = 0
@@ -140,8 +162,15 @@ actor FakeIMAPSession: IMAPSession {
     func fetchNewestHeaders(count: Int, messageCount: Int) async throws -> [RemoteHeader] {
         current.messages.keys.sorted().suffix(count).map { current.messages[$0]!.header }
     }
+    /// Like Gmail: a message is counted by SELECT but the next N header fetches do not return it.
+    var notFetchableYet: [UInt32: Int] = [:]
+    func hideFromFetches(_ uid: UInt32, times: Int) { notFetchableYet[uid] = times }
+    private(set) var rangeFetches = 0
     func fetchHeaders(uids: ClosedRange<UInt32>) async throws -> [RemoteHeader] {
-        current.messages.filter { uids.contains($0.key) }.map(\.value.header).sorted { $0.uid < $1.uid }
+        rangeFetches += 1
+        let hidden = Set(notFetchableYet.filter { $0.value > 0 }.keys)
+        for uid in hidden { notFetchableYet[uid]! -= 1 }
+        return current.messages.filter { uids.contains($0.key) && !hidden.contains($0.key) }.map(\.value.header).sorted { $0.uid < $1.uid }
     }
     private(set) var searchedFolders: [String] = []
     private(set) var headerFetches: [[UInt32]] = []

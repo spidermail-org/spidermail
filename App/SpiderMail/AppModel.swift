@@ -31,6 +31,7 @@ final class AccountRuntime {
     var folders: [StoredFolder] = []
     var inboxName: String? { folders.first { $0.role == "inbox" }?.name }
     var inboxTask: Task<Void, Never>?
+    var inboxCheckTask: Task<Void, Never>?
     /// Polls folders that are not watched with IDLE (Sent), so replies join conversations.
     var backgroundTask: Task<Void, Never>?
     /// Brings snoozed mail back when it is due (checked every minute while the app runs).
@@ -38,6 +39,7 @@ final class AccountRuntime {
 
     func stop() {
         inboxTask?.cancel()
+        inboxCheckTask?.cancel()
         backgroundTask?.cancel()
         snoozeTask?.cancel()
     }
@@ -521,6 +523,7 @@ final class AppModel {
         startInboxWatch(runtime)
         startBackgroundSync(runtime)
         startSnoozeWaker(runtime)
+        startInboxCheck(runtime)
         if selectedFolder?.accountID == config.id { startFolderWatch() }  // after a reconnect
         if selectedFolder == nil {
             selectedFolder = accounts.count > 1 ? .allInboxes : runtime.inboxName.map { .folder(account: config.id, name: $0) }
@@ -553,6 +556,7 @@ final class AppModel {
             pushTask?.cancel()
             selectedFolder = nil
         }
+        ThemeSettings.shared.accountColors[config.id] = nil
         do {
             try store?.deleteAccountData(accountID: config.id)
             await Keychain.deleteAsync(service: AccountConfig.passwordService, account: config.passwordKeychainAccount)
@@ -748,6 +752,9 @@ final class AppModel {
         didSet { guard inboxTab != oldValue else { return }; selection = []; reloadMessages() }
     }
     private(set) var tabCounts: [MailCategory: Int] = [:]
+    /// Tabs to show: Primary, Updates and Promos always; Social and Forums (Gmail's own tabs)
+    /// only when the inboxes shown hold such mail, or while one of them is selected.
+    private(set) var shownTabs: [MailCategory] = [.primary, .updates, .promos]
 
     /// Tabs show on All inboxes and on an account's inbox.
     var showsTabs: Bool {
@@ -803,7 +810,11 @@ final class AppModel {
         foundOnServer = []
         /// Folder views list conversations: one row each, newest message first.
         func showConversations(_ folders: [(accountID: String, mailbox: String)], tabs: Bool = false) {
-            if tabs { tabCounts = (try? store.unreadConversationsByCategory(inFolders: folders)) ?? [:] }
+            if tabs {
+                tabCounts = (try? store.unreadConversationsByCategory(inFolders: folders)) ?? [:]
+                let present = (try? store.categoriesPresent(inFolders: folders)) ?? []
+                shownTabs = MailCategory.allCases.filter { [.primary, .updates, .promos].contains($0) || present.contains($0) || $0 == inboxTab }
+            }
             let rows = (try? store.conversations(inFolders: folders, category: tabs ? inboxTab : nil)) ?? []
             messages = rows.map(\.latest)
             conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
@@ -842,6 +853,47 @@ final class AppModel {
     }
 
     /// Each account's inbox stays live (IDLE) whatever is on screen, so unread counts are current.
+    /// What follows every inbox sync, whoever asked for it (the server's signal or our own check).
+    private func inboxSynced(_ report: AccountSyncer.FolderReport, runtime: AccountRuntime, inbox: String) {
+        guard let store else { return }
+        let ref = FolderRef.folder(account: runtime.config.id, name: inbox)
+        let syncer = runtime.syncer
+        debugLog("inbox sync \(runtime.config.email): check=\(report.check) added=\(report.added) flags=\(report.flagChanges) deleted=\(report.deleted) retabbed=\(report.retabbed)")
+        unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
+        updateAllInboxesUnread()
+        if selectedFolder == ref || selectedFolder == .allInboxes || selectedFolder == .flagged
+            || selectedFolder == .toReply || isSearching {
+            reloadMessages()
+        }
+        // Previews for the newest mail, in the background.
+        Task { [weak self] in
+            if (try? await syncer.prefetchBodies(mailbox: inbox)) ?? 0 > 0 { self?.reloadMessages() }
+        }
+        if report.added > 0 { status = "\(report.added) new for \(runtime.config.email)" }
+        notifyNewMail(report, runtime: runtime)
+    }
+
+    /// The server's signal can trail the mail: on Gmail it came 5 to 16 s after the message was
+    /// already in the inbox (measured 2026-12-10). So the inbox is also looked at on a timer, on
+    /// the connection we already hold: one SELECT when nothing changed. Whichever sees new mail
+    /// first shows it; the other then finds nothing to add.
+    static let inboxCheckInterval: Duration = .seconds(5)
+    private func startInboxCheck(_ runtime: AccountRuntime) {
+        runtime.inboxCheckTask?.cancel()
+        guard let inbox = runtime.inboxName else { return }
+        let syncer = runtime.syncer
+        runtime.inboxCheckTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.inboxCheckInterval)
+                guard !Task.isCancelled, let self, self.runtimes[runtime.config.id] === runtime else { return }
+                // A failed check says nothing new: a dead connection is the catch-up's business.
+                if let report = try? await syncer.syncFolder(inbox), report.check != .unchanged {
+                    self.inboxSynced(report, runtime: runtime, inbox: inbox)
+                }
+            }
+        }
+    }
+
     private func startInboxWatch(_ runtime: AccountRuntime, attempt: Int = 0) {
         runtime.inboxTask?.cancel()
         guard let inbox = runtime.inboxName else { return }
@@ -850,20 +902,8 @@ final class AppModel {
         runtime.inboxTask = Task { [weak self] in
             do {
                 for try await report in syncer.push(folder: inbox) {
-                    guard let self, let store = self.store else { return }
-                    self.debugLog("inbox sync \(runtime.config.email): check=\(report.check) added=\(report.added) flags=\(report.flagChanges) deleted=\(report.deleted)")
-                    self.unread[ref] = (try? store.unreadCount(accountID: runtime.config.id, mailbox: inbox)) ?? 0
-                    self.updateAllInboxesUnread()
-                    if self.selectedFolder == ref || self.selectedFolder == .allInboxes || self.selectedFolder == .flagged
-                        || self.selectedFolder == .toReply || self.isSearching {
-                        self.reloadMessages()
-                    }
-                    // Previews for the newest mail, in the background.
-                    Task { [weak self] in
-                        if (try? await syncer.prefetchBodies(mailbox: inbox)) ?? 0 > 0 { self?.reloadMessages() }
-                    }
-                    if report.added > 0 { self.status = "\(report.added) new for \(runtime.config.email)" }
-                    self.notifyNewMail(report, runtime: runtime)
+                    guard let self else { return }
+                    self.inboxSynced(report, runtime: runtime, inbox: inbox)
                 }
             } catch {
                 // Push failed (the IDLE connection could not sign in, or dropped for good). Not worth
@@ -891,10 +931,46 @@ final class AppModel {
         // "Mine" is this account's own addresses only: mail from another of your accounts is
         // real incoming mail here and notifies like any other.
         let worth = NewMailNotices.worthNotifying(report, messages: added, myAddresses: runtime.config.identities.map(\.address))
-        debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification")
-        guard !worth.isEmpty else { return }
+        // Sign-in mail in any tab, when a one-time code is really in it (the body is read to know).
+        let maybeCodes = NewMailNotices.possibleCodeMail(report, messages: added)
+        debugLog("new mail \(runtime.config.email): \(added.count) added, \(worth.count) worth a notification, \(maybeCodes.count) may carry a code")
+        guard !worth.isEmpty || !maybeCodes.isEmpty else { return }
         let label = accounts.count > 1 ? accountLabel(runtime.config.id) : nil
-        Task { await MailNotifier.shared.notify(worth, accountLabel: label) }
+        let syncer = runtime.syncer
+        Task {
+            var withCode: [StoredMessage] = []
+            for message in maybeCodes {
+                guard let body = try? await syncer.body(mailbox: message.mailbox, uid: message.uid),
+                      Self.signInCode(in: message, body: body) != nil else { continue }
+                withCode.append(message)
+            }
+            let codeIDs = Set(withCode.compactMap(\.id))
+            let all = worth + withCode.filter { m in !worth.contains { $0.id == m.id } }
+            guard !all.isEmpty else { return }
+            await MailNotifier.shared.notify(all, withCode: codeIDs, accountLabel: label)
+        }
+    }
+
+    static func signInCode(in message: StoredMessage, body: StoredBody) -> String? {
+        let text = body.text ?? body.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } ?? ""
+        return NewMailNotices.code(subject: message.subject, text: text)
+    }
+
+    /// "Copy Code" on a notification: the code is read from the stored message now (it was never
+    /// in the notification) and put on the clipboard. The app stays in the background.
+    func copyCodeFromNotification(rowID: Int64) async {
+        try? await prepareStore()  // the button can launch the app
+        guard let store, let message = try? store.messages(rowIDs: [rowID]).first else { return }
+        var body = try? store.body(messageRowID: rowID)
+        if body == nil { body = try? await syncer(message.accountID)?.body(mailbox: message.mailbox, uid: message.uid) }
+        guard let body, let code = Self.signInCode(in: message, body: body) else {
+            debugLog("copy code: no code found in message \(rowID)")
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code.filter { !$0.isWhitespace }, forType: .string)
+        status = "Code copied"
+        debugLog("copy code: copied from message \(rowID)")
     }
 
     /// A notification was clicked: show that message (or the inboxes, for a summary).
@@ -1230,15 +1306,31 @@ final class AppModel {
         }
     }
 
-    // MARK: Ask AI (questions about your mail)
+    // MARK: Chat with your mail (reader pane when nothing is open, and Window > Ask AI)
 
     struct AskTurn: Identifiable, Equatable {
+        /// One thing the app did on this Mac to gather mail for the question.
+        struct Step: Identifiable, Equatable {
+            let id = UUID()
+            var label: String
+            var detail: String
+        }
+        /// An action the user asked for in words. Nothing happens until they press its button.
+        struct Proposal: Equatable {
+            enum State: Equatable { case pending, done, cancelled }
+            var action: ChatPlan.Action
+            var state: State = .pending
+        }
         let id = UUID()
         var question: String
         var answer: String?
         var error: String?
-        /// The messages the answer cites, in order ([1], [2], ...).
+        /// What is happening right now ("Reading your question…"), nil when finished.
+        var working: String?
+        var steps: [Step] = []
+        /// The messages the answer cites (or, for a proposal, the ones it would act on).
         var sources: [StoredMessage] = []
+        var proposal: Proposal?
         /// How many messages were given to the AI, and where it ran.
         var sent = 0
         var destination = ""
@@ -1247,60 +1339,195 @@ final class AppModel {
     }
     private(set) var askTurns: [AskTurn] = []
     private(set) var askBusy = false
+    private var askTask: Task<Void, Never>?
 
-    func clearAsk() { askTurns = [] }
-
-    private func updateAskTurn(_ index: Int, _ update: (inout AskTurn) -> Void) {
-        if askTurns.indices.contains(index) { update(&askTurns[index]) }
+    func clearAsk() {
+        askTask?.cancel()
+        askTurns = []
+        askBusy = false
     }
 
-    /// Finds the mail the question is about on this Mac, then asks the AI you chose to answer from
-    /// those messages only. Sign-in codes and password resets are never included.
+    #if DEBUG
+    /// Design snapshots only.
+    func previewAsk(_ turns: [AskTurn]) { askTurns = turns }
+    #endif
+
+    private func updateAskTurn(_ id: UUID, _ update: (inout AskTurn) -> Void) {
+        if let index = askTurns.firstIndex(where: { $0.id == id }) { update(&askTurns[index]) }
+    }
+
+    /// Conversations someone is waiting on you for, newest first (the chat's start page).
+    func waitingOnYou(limit: Int = 4) -> [StoredMessage] {
+        let rows = (try? store?.toReplyConversations(inFolders: inboxFolders, myAddresses: myAddresses)) ?? []
+        return rows.prefix(limit).map(\.latest)
+    }
+
+    /// The name to greet you by: the first word of the first account's display name, if it has one.
+    var greetingName: String? {
+        guard let c = accounts.first, c.displayName != c.email else { return nil }
+        return c.displayName.split(separator: " ").first.map(String.init)
+    }
+
+    /// The message's text as the AI may see it, or nil when it is sign-in mail (codes, reset links).
+    private func chatText(_ m: StoredMessage, store: MailStore) -> String? {
+        let body = m.id.flatMap { try? store.body(messageRowID: $0) }
+        let full = body.flatMap { $0.text ?? $0.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } } ?? m.snippet
+        return SignInMail.isSensitive(subject: m.subject, snippet: m.snippet, body: full) ? nil : full
+    }
+
+    /// One chat turn. The AI first reads only your words and says where to look (unread, needs a
+    /// reply, flagged, a search...); the app gathers that mail on this Mac; then the AI answers
+    /// from those messages only. Sign-in codes and password resets are never included. When you
+    /// ask for a change ("archive these"), the turn ends in a button; nothing is changed until
+    /// you press it.
     func ask(_ question: String, accountID: String?) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, !askBusy, let store else { return }
-        let previous = askTurns.last.flatMap { t in t.answer.map { (question: t.question, answer: $0) } }
-        askTurns.append(AskTurn(question: q))
-        let index = askTurns.count - 1
+        let history = askTurns.compactMap { t in t.proposal == nil ? t.answer.map { (question: t.question, answer: $0) } : nil }
+        let listed = askTurns.last { !$0.sources.isEmpty && $0.proposal?.state != .done }?.sources ?? []
+        let turn = AskTurn(question: q, working: "Reading your question…")
+        let id = turn.id
+        askTurns.append(turn)
         askBusy = true
         let scope = accountID.map { [$0] } ?? accounts.map(\.id)
-        Task { [weak self] in
+        askTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.askBusy = false }
-            let finish: @MainActor ((inout AskTurn) -> Void) -> Void = { update in self.updateAskTurn(index, update) }
+            let finish: @MainActor ((inout AskTurn) -> Void) -> Void = { update in self.updateAskTurn(id, update) }
+            defer {
+                if self.askTurns.contains(where: { $0.id == id }) { self.askBusy = false }
+                finish { $0.working = nil }
+            }
             do {
                 let ai = try await self.makeAI()
-                // Follow-up questions ("and where is it?") search with the earlier question's words too.
-                // Sign-in mail is recognised from the text too, not only the subject, before anything is picked.
-                var found: [(message: StoredMessage, text: String)] = []
-                for m in try store.relevantMessages(for: previous.map { $0.question + " " + q } ?? q, accountIDs: scope, limit: 20) {
-                    let body = m.id.flatMap { try? store.body(messageRowID: $0) }
-                    let full = body.flatMap { $0.text ?? $0.html.flatMap { try? MailHTMLPipeline.plainText(fromHTML: $0) } } ?? m.snippet
-                    if !SignInMail.isSensitive(subject: m.subject, snippet: m.snippet, body: full) { found.append((m, full)) }
-                }
-                guard !found.isEmpty else {
-                    finish { $0.answer = "Nothing in the mail on this Mac matches that. Try other words, or search for older mail first so it is downloaded." }
+                let plan = try await ai.plan(q, previousQuestion: history.last?.question,
+                                             listed: listed.map { "\($0.fromName.isEmpty ? $0.fromAddress : $0.fromName): \($0.subject)" })
+                try Task.checkCancellation()
+
+                if let action = plan.action {
+                    let wanted = plan.targets.isEmpty ? listed : plan.targets.map { listed[$0] }
+                    // Read them again: some may have been moved since they were listed.
+                    let current = (try? store.messages(rowIDs: wanted.compactMap(\.id))) ?? []
+                    let targets = wanted.compactMap { w in current.first { $0.id == w.id } }
+                    finish {
+                        if targets.isEmpty {
+                            $0.answer = "Those messages are no longer where they were, so there is nothing to change."
+                        } else {
+                            $0.sources = targets
+                            $0.proposal = AskTurn.Proposal(action: action)
+                        }
+                    }
                     return
                 }
-                let chosen = Array(found.prefix(ai.askLimits.messages))
-                let picked = chosen.map(\.message)
-                let mail = chosen.map { m, full in
-                    AIMail(from: m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>", date: m.date,
-                           subject: m.subject, text: QuotedText.split(full).body)
+
+                // Gather on this Mac. Each message keeps the reasons it was picked.
+                var order: [String] = []
+                var picked: [String: (message: StoredMessage, notes: [String])] = [:]
+                let since: Date? = plan.days == 0 ? nil
+                    : plan.days == 1 ? Calendar.current.startOfDay(for: .now) : Date().addingTimeInterval(-Double(plan.days) * 86_400)
+                func add(_ messages: [StoredMessage], note: String?) -> [StoredMessage] {
+                    let kept = messages.filter { m in scope.contains(m.accountID) && (since == nil || (m.date ?? .distantPast) >= since!) }
+                    for m in kept {
+                        let key = m.accountID + "\u{1F}" + (m.messageID ?? "row-\(m.id ?? 0)")
+                        if picked[key] == nil { picked[key] = (m, []); order.append(key) }
+                        if let note, picked[key]?.notes.contains(note) == false { picked[key]?.notes.append(note) }
+                    }
+                    return kept
                 }
-                let answer = try await ai.ask(q, mail: mail, previous: previous)
+                func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+                let inboxes = self.inboxFolders
+                // Mail that needs an answer goes first, so it survives the size limit.
+                for source in plan.sources.filter({ $0 == .toReply }) + plan.sources.filter({ $0 != .toReply }) {
+                    let step: AskTurn.Step
+                    switch source {
+                    case .toReply:
+                        let rows = (try? store.toReplyConversations(inFolders: inboxes, myAddresses: self.myAddresses)) ?? []
+                        let kept = add(rows.map(\.latest), note: "needs your reply")
+                        step = .init(label: "Checking what needs a reply", detail: count(Set(kept.map { $0.fromAddress.lowercased() }).count, "person", "people"))
+                    case .unread:
+                        let rows = ((try? store.conversations(inFolders: inboxes)) ?? []).filter(\.hasUnread)
+                        // People first, then updates and promotions.
+                        let kept = add(rows.map(\.latest).filter { $0.category == .primary } + rows.map(\.latest).filter { $0.category != .primary }, note: "unread")
+                        step = .init(label: "Reading your unread mail", detail: count(kept.count, "conversation", "conversations"))
+                    case .flagged:
+                        let kept = add((try? store.flaggedMessages(limit: 50)) ?? [], note: "flagged")
+                        step = .init(label: "Going through flagged mail", detail: count(kept.count, "message", "messages"))
+                    case .waiting:
+                        let kept = add(self.waitingConversations().map(\.latest), note: "you wrote this, no answer yet")
+                        step = .init(label: "Checking who has not answered you", detail: count(kept.count, "conversation", "conversations"))
+                    case .recent:
+                        let kept = add(((try? store.conversations(inFolders: inboxes, limit: 30)) ?? []).map(\.latest), note: nil)
+                        step = .init(label: "Reading your newest mail", detail: count(kept.count, "conversation", "conversations"))
+                    case .search:
+                        let kept = add((try? store.relevantMessages(for: plan.search, accountIDs: scope, limit: 20)) ?? [], note: nil)
+                        step = .init(label: "Searching this Mac for “\(plan.search)”", detail: count(kept.count, "message", "messages"))
+                    }
+                    finish { $0.steps.append(step) }
+                }
+
+                // Sign-in mail is recognised from the text too, not only the subject, before anything is sent.
+                var chosen: [(message: StoredMessage, mail: ChatMail)] = []
+                for key in order {
+                    guard chosen.count < ai.chatLimits.messages, let item = picked[key], let text = self.chatText(item.message, store: store) else { continue }
+                    let m = item.message
+                    chosen.append((m, ChatMail(mail: AIMail(from: m.fromName.isEmpty ? m.fromAddress : "\(m.fromName) <\(m.fromAddress)>", date: m.date,
+                                                            subject: m.subject, text: QuotedText.split(text).body), notes: item.notes)))
+                }
+                guard !chosen.isEmpty else {
+                    finish {
+                        $0.answer = plan.sources == [.search]
+                            ? "Nothing in the mail on this Mac matches that. Try other words, or use the search field first: it also looks on the server."
+                            : "Nothing there right now."
+                    }
+                    return
+                }
+                finish { $0.working = "Writing the answer…" }
+                let answer = try await ai.chat(q, mail: chosen.map(\.mail), history: history)
+                try Task.checkCancellation()
                 finish {
-                    $0.answer = answer.text
-                    $0.sources = answer.cited.map { picked[$0] }
-                    $0.sent = picked.count
+                    $0.answer = MailAI.withoutCitations(answer.text)
+                    $0.sources = answer.cited.map { chosen[$0].message }
+                    $0.sent = chosen.count
                     $0.destination = answer.destination
                     $0.onDevice = ai.isOnDevice
-                    $0.truncated = answer.truncated
+                    $0.truncated = answer.truncated || order.count > chosen.count
                 }
+            } catch is CancellationError {
             } catch {
                 finish { $0.error = (error as? AIError)?.description ?? "\(error)" }
             }
         }
+    }
+
+    static func mailAction(for action: ChatPlan.Action) -> MailAction {
+        switch action {
+        case .archive: .archive
+        case .trash: .trash
+        case .markRead: .markRead(true)
+        case .markUnread: .markRead(false)
+        case .flag: .flag(true)
+        case .unflag: .flag(false)
+        }
+    }
+
+    /// The button under a proposal was pressed: do it, through the outbox, with the usual Undo.
+    func applyProposal(_ turnID: UUID) {
+        guard let turn = askTurns.first(where: { $0.id == turnID }), let proposal = turn.proposal, proposal.state == .pending else { return }
+        updateAskTurn(turnID) { $0.proposal?.state = .done }
+        perform(Self.mailAction(for: proposal.action), rows: turn.sources, targets: turn.sources, advance: false)
+    }
+
+    func cancelProposal(_ turnID: UUID) {
+        updateAskTurn(turnID) { if $0.proposal?.state == .pending { $0.proposal?.state = .cancelled } }
+    }
+
+    /// Shows a message the chat listed: in the inboxes when it is there, else in its own folder.
+    func openFromChat(_ message: StoredMessage) {
+        openFromNotification(rowID: message.id)
+        guard selection.isEmpty else { return }
+        selectedFolder = .folder(account: message.accountID, name: message.mailbox)
+        let row = messages.first { $0.id == message.id }
+            ?? messages.first { $0.threadID != nil && $0.threadID == message.threadID && $0.accountID == message.accountID }
+        if let id = row?.id { selection = [id] }
     }
 
     /// Three short replies to the selected conversation, for the reply bar.
@@ -1784,13 +2011,15 @@ final class AppModel {
 
     private struct FolderKey: Hashable { let account: String; let mailbox: String }
 
-    func perform(_ action: MailAction) {
-        let rows = selectedMessages
-        let targets = actionTargets
+    func perform(_ action: MailAction) { perform(action, rows: selectedMessages, targets: actionTargets, advance: true) }
+
+    /// `rows` are what the user sees (for the label and the next selection), `targets` every
+    /// message they stand for. `advance` moves the selection on when the rows leave the list.
+    private func perform(_ action: MailAction, rows: [StoredMessage], targets: [StoredMessage], advance: Bool) {
         guard !targets.isEmpty else { return }
         var hides = action == .archive || action == .trash || action == .deletePermanently
         if case .move = action { hides = true }
-        let next = hides ? neighbour(after: rows) : nil
+        let next = hides && advance ? neighbour(after: rows) : nil
         let window = undoWindow
         // One queued change per account and folder, each through that account's outbox.
         let groups = Dictionary(grouping: targets) { FolderKey(account: $0.accountID, mailbox: $0.mailbox) }
@@ -1810,7 +2039,7 @@ final class AppModel {
             }
             if !failures.isEmpty { lastError = failures.joined(separator: "\n") }
             guard !tickets.isEmpty else { return }
-            if hides { selectedMessageID = next }
+            if hides && advance { selectedMessageID = next }
             reloadMessages()
             if action == .deletePermanently {
                 status = Self.label(for: action, count: rows.count)  // nothing to undo
@@ -2226,7 +2455,7 @@ final class AppModel {
     /// the terminal shows why the app is where it is. Release builds stay silent.
     private func debugLog(_ message: @autoclosure () -> String) {
         #if DEBUG
-        FileHandle.standardError.write(Data("[spider-mail] \(message())\n".utf8))
+        FileHandle.standardError.write(Data("[spider-mail] \(Date().formatted(.dateTime.hour().minute().second().secondFraction(.fractional(2)))) \(message())\n".utf8))
         #endif
     }
 

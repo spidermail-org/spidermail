@@ -13,7 +13,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         ZStack {
-            Theme.windowGradient.ignoresSafeArea()
+            WindowBackground().ignoresSafeArea()
             HStack(spacing: 10) {
                 if !sidebarCollapsed {
                     SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
@@ -36,6 +36,7 @@ struct RootView: View {
                 PaywallView().transition(.opacity)
             }
         }
+        .tint(Theme.accent)
         .animation(.easeOut(duration: 0.25), value: model.showOnboarding)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, _ in
@@ -180,7 +181,7 @@ struct SidebarView: View {
     func accountBlock(_ account: AccountConfig) -> some View {
         let isOpen = expanded.contains(account.id)
         let inbox = model.inboxRef(account.id)
-        SidebarRow(icon: .account(account, Theme.accountColor(model.accountIndex(account.id))),
+        SidebarRow(icon: .account(account, model.accountColor(account.id)),
                    title: model.accountLabel(account.id),
                    subtitle: model.isConnected(account.id) ? account.email : "\(account.email) · not connected",
                    count: model.inboxUnread(account.id), countIsUnread: true,

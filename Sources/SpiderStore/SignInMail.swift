@@ -50,7 +50,18 @@ public enum SignInMail {
     // NSRegularExpression: Swift Regex has no lookbehind.
     static let codePattern = try! NSRegularExpression(
         pattern: #"(?<![\d\p{L}#/.,:-])(\d{3}[ -]\d{3}|\d{4,8}|[A-Z0-9]{3}-[A-Z0-9]{3})(?![\d\p{L}/%]|[.,]\d)"#)
-    static let codeWords = ["code", "passcode", "otp", "pin", "one-time", "verification", "código", "bestätigungscode", "vérification"]
+    static let codeWords = ["code", "codes", "passcode", "otp", "pin", "one-time", "verification", "código", "bestätigungscode",
+                            "sicherheitscode", "vérification"]
+    /// The code words as whole words. A plain substring test is wrong here: "pin" is in
+    /// "shipping", and "code" is in a company name ("Faircode"), which made the postal code in a
+    /// signature count as a second candidate, so the real code was not offered.
+    static let codeWordPattern = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\d])("# + codeWords.map(NSRegularExpression.escapedPattern(for:)).joined(separator: "|") + #")(?![\p{L}\d])"#,
+        options: [.caseInsensitive])
+    static func hasCodeWord(_ text: some StringProtocol) -> Bool {
+        let s = String(text)
+        return codeWordPattern.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) != nil
+    }
 
     /// The one-time code in a sign-in message, if there is exactly one plausible candidate near a
     /// word like "code". Years, amounts and phone numbers are not codes.
@@ -59,8 +70,7 @@ public enum SignInMail {
     }
 
     static func code(in text: String) -> String? {
-        let lower = text.lowercased()
-        guard codeWords.contains(where: { lower.contains($0) }) else { return nil }
+        guard hasCodeWord(text) else { return nil }
         var found: [String] = []
         let ns = text as NSString
         for match in codePattern.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
@@ -75,8 +85,7 @@ public enum SignInMail {
             let start = text.distance(from: text.startIndex, to: sub.startIndex)
             let from = text.index(text.startIndex, offsetBy: max(0, start - 80))
             let to = text.index(sub.endIndex, offsetBy: min(80, text.distance(from: sub.endIndex, to: text.endIndex)))
-            let around = text[from..<to].lowercased()
-            if codeWords.contains(where: { around.contains($0) }), !found.contains(value) { found.append(value) }
+            if hasCodeWord(text[from..<to]), !found.contains(value) { found.append(value) }
         }
         return found.count == 1 ? found[0] : nil
     }

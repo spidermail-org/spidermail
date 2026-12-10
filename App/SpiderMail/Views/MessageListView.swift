@@ -28,7 +28,7 @@ struct MessageListView: View {
                             MessageRow(message: message,
                                        conversation: message.id.flatMap { model.conversationInfo[$0] },
                                        selected: message.id.map(model.selection.contains) ?? false,
-                                       ringColor: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(message.accountID)) : nil,
+                                       ringColor: model.accounts.count > 1 ? model.accountColor(message.accountID) : nil,
                                        tag: tag(for: message),
                                        onServer: message.id.map(model.foundOnServer.contains) ?? false)
                                 .id(message.id)
@@ -130,16 +130,18 @@ struct MessageListView: View {
         .padding(.bottom, 10)
     }
 
-    /// All · Primary · Updates · Promos, with unread conversation counts. Sorted on this Mac.
+    /// All and the inbox tabs, with unread conversation counts. Gmail accounts use Gmail's own
+    /// tabs (Social and Forums appear when there is such mail); other accounts are sorted on this Mac.
     var tabs: some View {
-        HStack(spacing: 4) {
-            tabButton(nil, "All", model.tabCounts.values.reduce(0, +))
-            tabButton(.primary, "Primary", model.tabCounts[.primary] ?? 0)
-            tabButton(.updates, "Updates", model.tabCounts[.updates] ?? 0)
-            tabButton(.promos, "Promos", model.tabCounts[.promos] ?? 0)
-            Spacer()
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                tabButton(nil, "All", model.tabCounts.values.reduce(0, +))
+                ForEach(model.shownTabs, id: \.self) { tab in
+                    tabButton(tab, tab.title, model.tabCounts[tab] ?? 0)
+                }
+            }
+            .padding(.horizontal, 14)
         }
-        .padding(.horizontal, 14)
         .padding(.bottom, 8)
     }
 
@@ -162,12 +164,12 @@ struct MessageListView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(tab.map { "Show \($0.rawValue) (sorted on this Mac from headers and sender)" } ?? "Show everything")
+        .help(tab.map { "Show \($0.title) (Gmail accounts: Gmail's own tabs; others: sorted on this Mac from headers and sender)" } ?? "Show everything")
     }
 
     /// Where a row comes from, when the list mixes accounts or folders.
     func tag(for message: StoredMessage) -> (text: String, color: Color)? {
-        let color = Theme.accountColor(model.accountIndex(message.accountID))
+        let color = model.accountColor(message.accountID)
         if message.mailbox == AccountSyncer.snoozedFolderName, let id = message.messageID, let until = model.snoozedUntil[id] {
             return ("until \(SnoozeMenu.format(until))", Theme.flag)
         }
@@ -287,7 +289,7 @@ struct MessageListView: View {
             Divider()
             Menu("Move Sender to") {
                 ForEach(MailCategory.allCases, id: \.self) { category in
-                    Button(category.rawValue.capitalized) { act { model.moveSenders(to: category) } }
+                    Button(category.title) { act { model.moveSenders(to: category) } }
                         .disabled(category == message.category)
                 }
             }
@@ -311,62 +313,79 @@ struct MessageRow: View {
     var flagged: Bool { conversation?.isFlagged ?? message.flagged }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        let compact = Theme.compactList
+        let scale = Theme.listScale
+        let avatar: CGFloat = compact ? 26 : 40
+        HStack(alignment: compact ? .center : .top, spacing: compact ? 10 : 12) {
             ZStack(alignment: .topLeading) {
-                Avatar(name: message.fromName, address: message.fromAddress, size: 40, ring: ringColor)
+                Avatar(name: message.fromName, address: message.fromAddress, size: avatar, ring: ringColor)
                 if unread {
-                    Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: -12, y: 16)
+                    Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: -12, y: avatar / 2 - 4)
                         .accessibilityLabel("Unread")
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(sender).font(.system(size: 14, weight: unread ? .semibold : .medium)).lineLimit(1)
+                    Text(sender).font(.system(size: 14 * scale, weight: unread ? .semibold : .medium)).lineLimit(1)
                     if let count = conversation?.count, count > 1 {
-                        Text("\(count)").font(.system(size: 12)).foregroundStyle(.secondary)
+                        Text("\(count)").font(.system(size: 12 * scale)).foregroundStyle(.secondary)
                             .accessibilityLabel("\(count) messages")
                     }
                     Spacer(minLength: 6)
-                    Text(MailDate.short(message.date)).font(.system(size: 12))
+                    Text(MailDate.short(message.date)).font(.system(size: 12 * scale))
                         .foregroundStyle(unread ? Theme.accent : Color.secondary)
                 }
                 HStack(spacing: 5) {
                     if flagged { Image(systemName: "flag.fill").font(.system(size: 10)).foregroundStyle(Theme.flag) }
                     Text(message.subject.isEmpty ? "(no subject)" : message.subject)
-                        .font(.system(size: 13, weight: unread ? .medium : .regular)).lineLimit(1)
+                        .font(.system(size: 13 * scale, weight: unread ? .medium : .regular)).lineLimit(1)
+                    if message.hasAttachment == true || (compact && (tag != nil || onServer)) { Spacer(minLength: 4) }
                     if message.hasAttachment == true {
-                        Spacer(minLength: 4)
                         Image(systemName: "paperclip").font(.system(size: 10)).foregroundStyle(.secondary)
                             .accessibilityLabel("Has attachments")
                     }
-                }
-                HStack(spacing: 6) {
-                    Text(message.snippet.isEmpty ? " " : message.snippet)
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                    if let tag {
-                        Spacer(minLength: 4)
-                        HStack(spacing: 4) {
-                            Circle().fill(tag.color).frame(width: 6, height: 6)
-                            Text(tag.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    // Compact has no preview line: where the row comes from moves up here.
+                    if compact {
+                        if onServer {
+                            Image(systemName: "icloud").font(.system(size: 10)).foregroundStyle(Theme.accent)
+                                .accessibilityLabel("On server")
                         }
-                        .layoutPriority(1)
+                        if let tag { tagLabel(tag) }
                     }
                 }
-                if onServer || message.listUnsubscribe != nil {
+                if !compact {
                     HStack(spacing: 6) {
-                        if onServer { Chip(text: "On server", systemImage: "icloud", tint: Theme.accent) }
-                        if message.listUnsubscribe != nil { Chip(text: "Newsletter", systemImage: "newspaper") }
+                        Text(message.snippet.isEmpty ? " " : message.snippet)
+                            .font(.system(size: 12.5 * scale)).foregroundStyle(.secondary).lineLimit(1)
+                        if let tag {
+                            Spacer(minLength: 4)
+                            tagLabel(tag)
+                        }
                     }
-                    .padding(.top, 3)
+                    if onServer || message.listUnsubscribe != nil {
+                        HStack(spacing: 6) {
+                            if onServer { Chip(text: "On server", systemImage: "icloud", tint: Theme.accent) }
+                            if message.listUnsubscribe != nil { Chip(text: "Newsletter", systemImage: "newspaper") }
+                        }
+                        .padding(.top, 3)
+                    }
                 }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, compact ? 6 : 10)
         .background(selected ? Theme.selection : (hovering ? Theme.hover : .clear), in: .rect(cornerRadius: Theme.rowRadius))
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    func tagLabel(_ tag: (text: String, color: Color)) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(tag.color).frame(width: 6, height: 6)
+            Text(tag.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .layoutPriority(1)
     }
 }
 

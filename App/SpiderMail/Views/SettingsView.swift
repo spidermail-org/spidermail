@@ -13,11 +13,12 @@ struct SettingsView: View {
     @State private var imageSenders: [String] = []
 
     enum Pane: String, CaseIterable, Identifiable {
-        case general, sending, privacy, ai, agents, terminal, shortcuts, license
+        case general, appearance, sending, privacy, ai, agents, terminal, shortcuts, license
         var id: String { rawValue }
         var title: String {
             switch self {
             case .general: "General"
+            case .appearance: "Appearance"
             case .sending: "Sending"
             case .privacy: "Privacy"
             case .ai: "AI"
@@ -29,7 +30,8 @@ struct SettingsView: View {
         }
         var subtitle: String {
             switch self {
-            case .general: "Appearance, notifications, undo time, follow-ups, default mail app"
+            case .general: "Notifications, undo time, follow-ups, default mail app"
+            case .appearance: "Theme, colours, list density and text size"
             case .sending: "Signatures and extra addresses to send from"
             case .privacy: "Senders whose images load, and your Google data"
             case .ai: "Off unless you choose a provider"
@@ -42,6 +44,7 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape"
+            case .appearance: "paintpalette"
             case .sending: "paperplane"
             case .privacy: "hand.raised"
             case .ai: "sparkles"
@@ -71,7 +74,8 @@ struct SettingsView: View {
             .card()
         }
         .padding(10)
-        .background(Theme.windowGradient)
+        .background(WindowBackground())
+        .tint(Theme.accent)
         .ignoresSafeArea()
         .onAppear { imageSenders = model.imageSenders() }
         .frame(width: 780, height: 560)
@@ -110,6 +114,8 @@ struct SettingsView: View {
         switch pane {
         case .general:
             GeneralSettingsSection()
+        case .appearance:
+            AppearanceSettingsSection()
         case .sending:
             Section("Signatures") {
                 if model.accounts.isEmpty {
@@ -389,23 +395,82 @@ private struct AgentSettingsSection: View {
     }
 }
 
-/// Settings > General: undo time, follow-up days, default mail app.
+/// Settings > Appearance: theme, accent colour, window background, list density, text sizes and
+/// a colour per account. Everything here changes the windows as soon as it is clicked.
+private struct AppearanceSettingsSection: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
+    @Bindable private var theme = ThemeSettings.shared
+
+    var body: some View {
+        Section {
+            Picker("Theme", selection: $appearance) {
+                ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .onChange(of: appearance) { _, new in new.apply() }
+            LabeledContent {
+                AccentPicker(selection: $theme.accent)
+            } label: {
+                Text("Accent colour")
+                Text("Buttons, selection and unread marks.")
+            }
+            LabeledContent {
+                Picker("Window background", selection: $theme.background) {
+                    ForEach(WindowBackgroundStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            } label: {
+                Text("Window background")
+                Text("Glass lets your desktop show through.")
+            }
+        }
+        Section("Message list") {
+            LabeledContent {
+                Picker("Density", selection: $theme.density) {
+                    ForEach(ListDensity.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            } label: {
+                Text("Density")
+                Text("Compact shows sender and subject only, so more conversations fit.")
+            }
+            Picker("Text size", selection: $theme.listTextSize) {
+                ForEach(TextSize.allCases) { Text($0.label).tag($0) }
+            }
+        }
+        Section("Messages") {
+            Picker("Text size", selection: $theme.messageTextSize) {
+                ForEach(TextSize.allCases) { Text($0.label).tag($0) }
+            }
+            Text("Applies to the message you are reading, designed mail included. It does not change what you send.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !model.accounts.isEmpty {
+            Section("Account colours") {
+                ForEach(model.accounts) { account in
+                    LabeledContent(model.accountLabel(account.id)) {
+                        AccountColorPicker(selected: (theme.accountColors[account.id] ?? model.accountIndex(account.id)) % Theme.accountColors.count) {
+                            theme.accountColors[account.id] = $0
+                        }
+                    }
+                }
+                Text("The ring around a sender's picture and the dot beside an account's name, wherever accounts are mixed.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Settings > General: notifications, undo time, follow-up days, default mail app.
 private struct GeneralSettingsSection: View {
     @AppStorage(AppModel.undoWindowKey) private var undoSeconds = 10.0
     @AppStorage(AppModel.followUpDaysKey) private var followUpDays = 3
-    @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @State private var defaultStatus: String?
     @State private var notifications: UNAuthorizationStatus = .notDetermined
     @AppStorage(MailNotifier.soundKey) private var notificationSound = "default"
 
     var body: some View {
-        Section {
-            Picker("Appearance", selection: $appearance) {
-                ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: appearance) { _, new in new.apply() }
-        }
         Section {
             HStack {
                 Text("Notifications")
@@ -438,7 +503,7 @@ private struct GeneralSettingsSection: View {
             }
             Text(notifications == .denied
                  ? "macOS has notifications turned off for Spider Mail. Turn on Allow notifications in System Settings; the Dock count needs it too."
-                 : "Only for unread mail from people, never newsletters or receipts. A notification shows the sender and subject, not the message text. The Dock icon counts unread conversations from people.")
+                 : "Only for unread mail from people, never newsletters or receipts, plus mail with a sign-in code that just arrived: its notification has a Copy Code button. A notification shows the sender and subject, never the message text or the code. The Dock icon counts unread conversations from people.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .task { notifications = await MailNotifier.shared.status() }

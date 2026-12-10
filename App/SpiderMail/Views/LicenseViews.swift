@@ -49,7 +49,7 @@ struct LicenseKeyEntry: View {
 struct PaywallView: View {
     var body: some View {
         ZStack {
-            Theme.windowGradient.ignoresSafeArea()
+            WindowBackground().ignoresSafeArea()
             VStack(spacing: 22) {
                 Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
                 VStack(spacing: 8) {

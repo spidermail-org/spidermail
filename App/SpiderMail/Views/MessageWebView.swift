@@ -14,6 +14,9 @@ struct MessageWebView: NSViewRepresentable {
     let inlineImages: [String: InlineImage]
     /// Called with the rendered content height, for embedding a message in a conversation.
     var onContentHeight: ((CGFloat) -> Void)? = nil
+    /// Message text size from Settings > Appearance. Read here, when the parent builds this
+    /// view, so the parent redraws (and passes the new value) when the setting changes.
+    var zoom: CGFloat = Theme.messageScale
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -31,6 +34,10 @@ struct MessageWebView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.cidHandler.images = inlineImages
         context.coordinator.onContentHeight = onContentHeight
+        if view.pageZoom != zoom {
+            view.pageZoom = zoom
+            context.coordinator.reportHeight(of: view)  // same page, new height
+        }
         let document = Self.wrap(html)
         let state = Coordinator.Loaded(document: document, allowRemote: allowRemote)
         guard context.coordinator.loaded != state else { return }
@@ -98,9 +105,15 @@ struct MessageWebView: NSViewRepresentable {
         /// Measures the page with an app-side script in an isolated world; the email's own
         /// JavaScript stays disabled.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            reportHeight(of: webView)
+        }
+
+        /// The page measures itself in its own units; a zoomed page takes that much more room.
+        func reportHeight(of webView: WKWebView) {
             guard let report = onContentHeight else { return }
+            let zoom = webView.pageZoom
             webView.evaluateJavaScript("document.documentElement.scrollHeight", in: nil, in: .defaultClient) { result in
-                if case .success(let value) = result, let height = value as? Double { report(CGFloat(height)) }
+                if case .success(let value) = result, let height = value as? Double { report(CGFloat(height) * zoom) }
             }
         }
 

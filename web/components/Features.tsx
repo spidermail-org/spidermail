@@ -6,7 +6,7 @@ import SectionHeader from "./SectionHeader";
 /* Only what the app does today. Each line maps to something built and tested (see CLAUDE.md). */
 const F = {
   chat: { icon: BubblesIcon, title: "Conversations read like chat", body: "Replies line up as bubbles, yours on the right, with the quoted history folded away. Threads are joined by message IDs, never guessed from subjects." },
-  tabs: { icon: TabsIcon, title: "Primary, Updates, Promos", body: "Sorted on your Mac from the message headers. A person writing to you always lands in Primary, and moving a sender once teaches the app for good." },
+  tabs: { icon: TabsIcon, title: "Primary, Updates, Promos", body: "Gmail accounts keep Gmail's own tabs, Social and Forums included. Other accounts are sorted on your Mac from the message headers, where a person writing to you always lands in Primary. Moving a sender once teaches the app for good." },
   reply: { icon: ReplyIcon, title: "To Reply", body: "Conversations from the last two weeks where someone asked you something and the last word is not yours yet." },
   snooze: { icon: ClockIcon, title: "Snooze", body: "Later today, tomorrow, the weekend or next week. The message comes back to its folder, unread, while Spider Mail is open." },
   undo: { icon: UndoIcon, title: "Undo Send, and undo everything else", body: "Ten seconds to take a message back. Archive, delete and move wait ten seconds too (you can set 5 to 60), so undo is real, not a second request to the server." },

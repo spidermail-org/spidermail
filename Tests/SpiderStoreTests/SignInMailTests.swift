@@ -38,4 +38,28 @@ import Testing
         #expect(!SignInMail.isSensitive(subject: "Saturday ride", body: "Meet at 0900 at the bridge. Bring 20 EUR for lunch, the route is 62 km."))
         #expect(!SignInMail.isSensitive(subject: "Invoice November", body: "Invoice 4411 for 1,200 EUR is due on 15 December 2026."))
     }
+
+    /// Reported by the owner: the signature's company name contains "code" and its address a
+    /// postal code, which counted as a second candidate, so no code was offered.
+    @Test func aCompanyNameOrPostalCodeInTheSignatureIsNotASecondCode() {
+        let text = """
+            Hi,
+
+            Your OTP is *678968*. Please use this code to verify your account.
+
+            This OTP is valid for 5 minutes. Do not share it with anyone.
+
+            Ana Example
+            +917000000000  ·  ana@faircode.example  ·  faircode.example
+            Faircode Example Pvt Ltd, B4, Some Avenue, Kochi, Kerala 682020, India
+            Faircode
+            """
+        #expect(SignInMail.code(subject: "OTP Verification", text: text) == "678968")
+    }
+
+    @Test func codeWordsAreWholeWords() {
+        #expect(SignInMail.code(subject: "", text: "Shipping update: parcel 48213 leaves today") == nil)   // "pin" in "shipping"
+        #expect(SignInMail.code(subject: "", text: "Your PIN: 4821") == "4821")
+        #expect(SignInMail.code(subject: "", text: "Dein Sicherheitscode lautet 550123") == "550123")
+    }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import SpiderStore
 import SpiderSync
 import SwiftUI
 import UserNotifications
@@ -13,6 +14,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppAppearance.applyStored()
+        #if DEBUG
+        SyncTrace.sink = { line in
+            FileHandle.standardError.write(Data("[spider-mail] \(Date().formatted(.dateTime.hour().minute().second().secondFraction(.fractional(2)))) trace \(line)\n".utf8))
+        }
+        #endif
         // The terminal client may be syncing; two engines would send queued changes twice.
         guard let lock = EngineLock.acquire() else {
             let alert = NSAlert()
@@ -27,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Set before launch finishes, so a click that launched the app is not lost.
         UNUserNotificationCenter.current().delegate = MailNotifier.shared
         MailNotifier.shared.onOpen = { [model] id in model.openFromNotification(rowID: id) }
+        MailNotifier.shared.onCopyCode = { [model] id in Task { await model.copyCodeFromNotification(rowID: id) } }
+        MailNotifier.shared.registerCategories()
         Task { await model.start() }
         connectivity = ConnectivityWatcher { [model] reason, delay in model.catchUp(reason: reason, after: delay) }
         #if DEBUG
@@ -64,6 +72,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func snapshot(to path: String) {
         Task { @MainActor in
             let model = self.model
+            if path == "chat" {
+                // The chat pane's start page and a finished conversation, light and dark. Made-up mail.
+                func mail(_ id: Int64, _ name: String, _ subject: String) -> StoredMessage {
+                    StoredMessage(id: id, accountID: "preview", mailbox: "INBOX", uid: id, messageID: nil, subject: subject, fromName: name,
+                                  fromAddress: name.lowercased().replacingOccurrences(of: " ", with: ".") + "@example.test",
+                                  date: Date().addingTimeInterval(-86_400), snippet: "")
+                }
+                let hiro = mail(-1, "Hiro Kato", "Fonts for the identity"), anna = mail(-2, "Anna Roth", "Studio invoice #0142")
+                var answer = AppModel.AskTurn(question: "What's waiting on me today?")
+                answer.steps = [.init(label: "Checking what needs a reply", detail: "2 people"), .init(label: "Reading your unread mail", detail: "7 conversations")]
+                answer.answer = "Two people are waiting on you. Hiro narrowed the identity fonts to two families and wants your pick, and Anna is paying invoice #0142 today once you resend it with the PO number."
+                answer.sources = [hiro, anna]
+                answer.sent = 9
+                answer.onDevice = true
+                var proposal = AppModel.AskTurn(question: "Flag both")
+                proposal.sources = [hiro, anna]
+                proposal.proposal = .init(action: .flag)
+                var working = AppModel.AskTurn(question: "Who hasn't answered me?")
+                working.working = "Reading your question…"
+                model.previewAsk([answer, proposal, working])
+                let home = ChatPane(preview: [hiro, anna]).frame(width: 640, height: 560).card()
+                let chat = VStack(alignment: .leading, spacing: 22) { ForEach(model.askTurns) { ChatTurnView(turn: $0) } }
+                    .padding(20).frame(width: 640).card()
+                for scheme in [ColorScheme.light, .dark] {
+                    for (name, view) in [("chat-home", AnyView(home)), ("chat", AnyView(chat))] {
+                        let renderer = ImageRenderer(content: view.padding(10).background(Theme.windowGradient).environment(model).environment(\.colorScheme, scheme))
+                        renderer.scale = 2
+                        if let image = renderer.cgImage {
+                            Self.emit(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), name: scheme == .dark ? name + "-dark" : name)
+                        }
+                    }
+                }
+                model.previewAsk([])
+                FileHandle.standardError.write(Data("[spider-mail] snapshot written\n".utf8))
+                return
+            }
             if path == "compose" {
                 // Only the compose window's design, light and dark.
                 try? await Task.sleep(for: .seconds(4))
@@ -137,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     SidebarRow(icon: .symbol("arrowshape.turn.up.left.fill", Theme.accent), title: "To Reply",
                                count: model.unread[.toReply] ?? 0, selected: false) {}
                     ForEach(model.accounts) { a in
-                        SidebarRow(icon: .account(a, Theme.accountColor(model.accountIndex(a.id))), title: model.accountLabel(a.id),
+                        SidebarRow(icon: .account(a, model.accountColor(a.id)), title: model.accountLabel(a.id),
                                    subtitle: a.email, count: model.inboxUnread(a.id), countIsUnread: true, selected: false, disclosure: .closed) {}
                     }
                     SidebarRow(icon: .addAccount, title: "Add account", titleColor: Theme.accent, selected: false) {}
@@ -148,8 +192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let rows = model.messages.sorted { (model.conversationInfo[$0.id ?? 0]?.count ?? 1) > (model.conversationInfo[$1.id ?? 0]?.count ?? 1) }
                     ForEach(Array(rows.prefix(7).enumerated()), id: \.offset) { i, m in
                         MessageRow(message: m, conversation: m.id.flatMap { model.conversationInfo[$0] },
-                                   selected: i == 0, ringColor: Theme.accountColor(model.accountIndex(m.accountID)),
-                                   tag: (model.accountLabel(m.accountID), Theme.accountColor(model.accountIndex(m.accountID))))
+                                   selected: i == 0, ringColor: model.accountColor(m.accountID),
+                                   tag: (model.accountLabel(m.accountID), model.accountColor(m.accountID)))
                     }
                 }
                 .padding(8).frame(width: 390).card()

@@ -13,6 +13,15 @@ struct ReaderView: View {
             Group {
                 if let message = model.selectedMessage {
                     VStack(spacing: 0) {
+                        if !model.askTurns.isEmpty {
+                            // A chat is in progress: one click closes the message and shows it again.
+                            HStack {
+                                Button { model.selection = [] } label: { Label("Back to chat", systemImage: "chevron.left").labelStyle(.titleAndIcon) }
+                                    .buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(.secondary)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 20).padding(.top, 12)
+                        }
                         header(message).zIndex(1)  // its tooltips drop over the message below
                         Divider()
                         if let invite = model.invite {
@@ -34,7 +43,7 @@ struct ReaderView: View {
                     ContentUnavailableView("\(model.selection.count) messages selected", systemImage: "envelope.stack",
                                            description: Text("Archive, delete, flag or mark them all at once."))
                 } else {
-                    ContentUnavailableView("No message selected", systemImage: "envelope")
+                    ChatPane()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,7 +69,7 @@ struct ReaderView: View {
     func header(_ m: StoredMessage) -> some View {
         HStack(spacing: 12) {
             Avatar(name: m.fromName, address: m.fromAddress, size: 40,
-                   ring: model.accounts.count > 1 ? Theme.accountColor(model.accountIndex(m.accountID)) : nil)
+                   ring: model.accounts.count > 1 ? model.accountColor(m.accountID) : nil)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(m.subject.isEmpty ? "(no subject)" : m.subject)
@@ -123,7 +132,7 @@ struct ReaderView: View {
                 Button("No Reply Needed") { model.noReplyNeeded() }
                 Menu("Move Sender to") {
                     ForEach(MailCategory.allCases, id: \.self) { category in
-                        Button(category.rawValue.capitalized) { model.moveSenders(to: category) }.disabled(category == m.category)
+                        Button(category.title) { model.moveSenders(to: category) }.disabled(category == m.category)
                     }
                 }
             }
@@ -189,7 +198,7 @@ struct ReaderView: View {
                     // Plain text needs no frame: it reads as the page itself.
                     ScrollView {
                         Text(body.text ?? "")
-                            .font(.system(size: 14.5))
+                            .font(.system(size: 14.5 * Theme.messageScale))
                             .lineSpacing(3)
                             .textSelection(.enabled)
                             .frame(maxWidth: 720, alignment: .leading)
@@ -358,7 +367,7 @@ struct ReplyBar: View {
                 }
             } label: {
                 HStack(spacing: 5) {
-                    Circle().fill(Theme.accountColor(model.accountIndex(from))).frame(width: 7, height: 7)
+                    Circle().fill(model.accountColor(from)).frame(width: 7, height: 7)
                     Text(model.accounts.first { $0.id == from }?.email ?? from).font(.system(size: 12)).lineLimit(1)
                 }
                 .foregroundStyle(.secondary)
@@ -482,12 +491,12 @@ struct Bubble: View {
     func textBubble(_ split: QuotedText.Split) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(split.body)
-                .font(.system(size: 14))
+                .font(.system(size: 14 * Theme.messageScale))
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if let quoted = split.quoted {
                 if showQuoted {
-                    Text(quoted).font(.system(size: 12.5)).foregroundStyle(mine ? Color.white.opacity(0.8) : .secondary)
+                    Text(quoted).font(.system(size: 12.5 * Theme.messageScale)).foregroundStyle(mine ? Color.white.opacity(0.8) : .secondary)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 Button { withAnimation(.snappy) { showQuoted.toggle() } } label: {

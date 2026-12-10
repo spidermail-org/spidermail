@@ -12,14 +12,33 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// Called with a message row ID when a notification is clicked.
     var onOpen: ((Int64?) -> Void)?
+    /// Called with a message row ID when "Copy Code" is pressed on a notification.
+    var onCopyCode: ((Int64) -> Void)?
+
+    /// Notifications for mail with a one-time code carry a "Copy Code" button. The code itself is
+    /// never put in the notification (macOS stores those outside our encrypted database): the
+    /// button names the message, and the app reads the code from its own store when pressed.
+    nonisolated static let codeCategory = "sign-in-code"
+    nonisolated static let copyCodeAction = "copy-code"
+
+    /// Call once at launch, before any notification is posted or answered.
+    func registerCategories() {
+        // No `.foreground`: copying must not pull Spider Mail in front of the page asking for the code.
+        let copy = UNNotificationAction(identifier: Self.copyCodeAction, title: "Copy Code", options: [])
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.codeCategory, actions: [copy], intentIdentifiers: [])])
+    }
 
     private var center: UNUserNotificationCenter { .current() }
 
     /// Posts notifications for `messages` (newest first). More than three at once become one
     /// summary, so a burst of mail does not stack a wall of banners. Permission is asked the first
     /// time there is something to show, not at launch.
-    func notify(_ messages: [StoredMessage], accountLabel: String?) async {
-        guard !messages.isEmpty, await authorized() else { return }
+    /// `withCode`: row IDs of messages in which a one-time code was found. Those always get a
+    /// notification of their own, with the Copy Code button, and never fold into a summary.
+    func notify(_ all: [StoredMessage], withCode: Set<Int64> = [], accountLabel: String?) async {
+        guard !all.isEmpty, await authorized() else { return }
+        let coded = all.filter { $0.id.map(withCode.contains) ?? false }
+        var messages = all.filter { !($0.id.map(withCode.contains) ?? false) }
         if messages.count > 3 {
             let content = UNMutableNotificationContent()
             content.title = "\(messages.count) new messages"
@@ -29,9 +48,9 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
             content.sound = Self.sound()
             content.threadIdentifier = accountLabel ?? "mail"
             try? await center.add(UNNotificationRequest(identifier: "summary-\(UUID().uuidString)", content: content, trigger: nil))
-            return
+            messages = []
         }
-        for message in messages {
+        for message in coded + messages {
             guard let id = message.id else { continue }
             let content = UNMutableNotificationContent()
             content.title = Self.sender(message)
@@ -40,6 +59,7 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
             content.sound = Self.sound()
             content.threadIdentifier = message.threadID ?? "mail-\(id)"
             content.userInfo = ["messageRowID": id]
+            if withCode.contains(id) { content.categoryIdentifier = Self.codeCategory }
             try? await center.add(UNNotificationRequest(identifier: Self.identifier(id), content: content, trigger: nil))
         }
     }
@@ -148,6 +168,10 @@ final class MailNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let id = (response.notification.request.content.userInfo["messageRowID"] as? NSNumber)?.int64Value
+        if response.actionIdentifier == Self.copyCodeAction {
+            if let id { await MainActor.run { MailNotifier.shared.onCopyCode?(id) } }
+            return
+        }
         await MainActor.run {
             NSApp.activate()
             MailNotifier.shared.onOpen?(id)

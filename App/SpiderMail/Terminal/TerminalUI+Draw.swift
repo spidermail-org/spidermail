@@ -90,7 +90,8 @@ extension TerminalUI {
         var row = y
         if model.showsTabs {
             var tx = x + 1
-            for (key, label, tab) in [("1", "Primary", MailCategory.primary), ("2", "Updates", .updates), ("3", "Promos", .promos)] {
+            for (index, tab) in model.shownTabs.enumerated() {
+                let (key, label) = ("\(index + 1)", tab.title)
                 let count = model.tabCounts[tab] ?? 0
                 let text = "\(label)\(count > 0 ? " \(count)" : "")"
                 let on = model.inboxTab == tab
@@ -294,7 +295,7 @@ extension TerminalUI {
             "Space b       page down / up in the reader (J K line by line)",
             "g G           first / last",
             "/             search (from: is:unread is:flagged has:attachment)",
-            "1 2 3 0       Primary · Updates · Promos · all (inboxes)",
+            "1 2 3 … 0     tabs in the order shown · all (inboxes)",
             "",
             "r a f         reply · reply all · forward",
             "c             new message (Ctrl-S send, Esc close)",

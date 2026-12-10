@@ -150,6 +150,18 @@ public struct ServerSearch: Sendable, Equatable {
     public var isUseful: Bool { !(text ?? "").isEmpty || !from.isEmpty }
 }
 
+/// Inbox tabs a mail server keeps itself (Gmail). The raw value is Gmail's name for the tab.
+/// A message can be reported under Primary and another tab at once (Gmail shows mail that
+/// matches `category:updates` in Primary, and all mail of a tab the user switched off):
+/// Primary wins, and mail in no tab is Primary too.
+public enum ServerTab: String, Sendable, CaseIterable {
+    case primary, social, promotions, updates, forums
+
+    /// The order tabs are asked in: Primary first (it wins), then by how much mail each usually
+    /// holds, so that for one new message the first or second question usually settles it.
+    public static let askOrder: [ServerTab] = [.primary, .promotions, .updates, .social, .forums]
+}
+
 /// One authenticated IMAP connection. Implementations must never mark mail as read
 /// as a side effect of fetching (use BODY.PEEK).
 public protocol IMAPSession: Sendable {
@@ -193,6 +205,13 @@ public protocol IMAPSession: Sendable {
     /// yields a bare "something changed" signal; the caller re-syncs to find out what.
     func watch(folder: String) async throws -> FolderWatch
     func disconnect() async
+    /// One of the server's own inbox tabs, for the selected folder: the UIDs in `uids` it holds.
+    /// nil when the server has no such tabs (everything but Gmail), and sorting stays local.
+    func serverTab(_ tab: ServerTab, uids: ClosedRange<UInt32>) async throws -> Set<UInt32>?
+}
+
+extension IMAPSession {
+    public func serverTab(_ tab: ServerTab, uids: ClosedRange<UInt32>) async throws -> Set<UInt32>? { nil }
 }
 
 /// A running folder watch. Signals are coalesced: while the consumer is busy, any number of

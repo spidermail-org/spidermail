@@ -57,7 +57,7 @@ struct ComposeView: View {
     /// fields with hairlines, round theme buttons, and the accent Send button.
     var body: some View {
         ZStack {
-            Theme.windowGradient.ignoresSafeArea()
+            WindowBackground().ignoresSafeArea()
             VStack(spacing: 10) {
                 VStack(spacing: 0) {
                     header

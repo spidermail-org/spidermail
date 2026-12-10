@@ -30,6 +30,38 @@ import Testing
     func inbox() throws -> [StoredMessage] { try store.messages(accountID: "acct", mailbox: "INBOX") }
     func uids() throws -> [Int64] { try store.uids(accountID: "acct", mailbox: "INBOX").sorted() }
 
+    /// Seen on a real Gmail account: the count rose, the fetch gave nothing, and the mail showed
+    /// only at the next sync, seconds later.
+    @Test func mailCountedBeforeItCanBeFetchedIsAskedForAgain() async throws {
+        let s = try await setUp()
+        await s.setArrivalRetry(count: 4, delay: .milliseconds(1))
+        let uid = await server.deliver("Late")
+        await server.hideFromFetches(uid, times: 2)
+        let report = try await s.syncFolder("INBOX")
+        #expect(report.addedUIDs == [Int64(uid)])
+        #expect(try uids().contains(Int64(uid)))
+    }
+
+    @Test func mailThatNeverComesIsLookedForAtTheNextSync() async throws {
+        let s = try await setUp()
+        await s.setArrivalRetry(count: 2, delay: .milliseconds(1))
+        let uid = await server.deliver("Very late")
+        await server.hideFromFetches(uid, times: 3)
+        #expect(try await s.syncFolder("INBOX").added == 0)
+        let next = try await s.syncFolder("INBOX")     // nothing changed on the server in between
+        #expect(next.check != .unchanged)
+        #expect(next.addedUIDs == [Int64(uid)])
+        #expect(try await s.syncFolder("INBOX").check == .unchanged)
+    }
+
+    @Test func aQuietChangeDoesNotAskAgain() async throws {
+        let s = try await setUp()
+        let before = await server.rangeFetches
+        await server.setSeen(2)
+        _ = try await s.syncFolder("INBOX")
+        #expect(await server.rangeFetches == before)   // a flag change is not an arrival
+    }
+
     @Test func unchangedFolderCostsOnlyTheSelect() async throws {
         let s = try await setUp()
         let report = try await s.syncFolder("INBOX")
