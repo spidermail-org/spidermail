@@ -7,14 +7,22 @@ and `support.google.com/cloud/answer/13464325`. Re-read them before submitting; 
 
 Every sentence in the justification is a claim about the app. If the code changes, change the text.
 
-## State on 2026-12-11
+## State on 2026-12-11 (submitted)
 
-- Branding: home page, privacy policy, terms and authorized domain `spidermail.app` are saved.
-- Logo: not uploaded. File: `design/google-verification/logo-120.png` (120 x 120 PNG, from the app icon).
-- Publishing status: Testing. Test users: 2.
-- Scope declared: `https://mail.google.com/` (restricted).
-- Not confirmed: that `spidermail.app` is verified in Search Console under an account that owns
-  or edits this project.
+- Branding: home page, privacy policy, terms, authorized domain `spidermail.app` and the logo
+  (`design/google-verification/logo-120.png`) are saved. Google's automatic branding check passed
+  and the branding is published ("verified and is being shown to users").
+- Publishing status: In production. Until data access is verified: "unverified app" warning and
+  the 100-user lifetime cap (2 used).
+- Scope declared: `https://mail.google.com/` (restricted). Feature type chosen: "Email client".
+- Demo video: unlisted, https://youtu.be/lNpsXjgK094 (3 min 19 s; search and account removal are
+  not shown in it).
+- Data access verification: submitted, status "under review". Google writes to the developer
+  contact address.
+- The submission form made the owner acknowledge that a Cloud App Security Assessment (CASA),
+  recertified annually, is required for restricted scopes. See section 2 before answering Google
+  about it.
+- The justification box allows 1,000 characters, so a shortened text was submitted (section 1a).
 
 ## 1. Scope justification (paste into "How will the scopes be used?")
 
@@ -54,6 +62,24 @@ Scope: `https://mail.google.com/`
 >
 > Use of information received from Google APIs follows the Google API Services User Data Policy,
 > including the Limited Use requirements.
+
+### 1a. What was submitted (997 characters)
+
+> Spider Mail is a native macOS email client. It talks to Gmail only over IMAP and SMTP, with OAuth
+> 2.0 (XOAUTH2). Google's IMAP and SMTP servers accept only https://mail.google.com/ for XOAUTH2.
+> The narrower Gmail scopes apply to the Gmail REST API, which the app does not use, so no narrower
+> scope works.
+>
+> Use, always started by the user: read folders and messages; search; send mail and save drafts;
+> mark read or unread, flag (star), archive, move, trash; permanently delete only from Trash or
+> Spam after the user confirms.
+>
+> Mail goes from Google straight to the user's Mac and is stored there in an encrypted database;
+> tokens are in the macOS Keychain. We run no server that receives mail or tokens, and the app has
+> no analytics. Message text leaves the Mac only when the user sends mail or uses an optional AI
+> feature, off by default, with a provider they choose. Source:
+> https://github.com/spidermail-org/spidermail. Use follows the Google API Services User Data
+> Policy, including Limited Use.
 
 Check before pasting:
 - The repository is public at that URL on the day of submission. If it is private, remove the line.
@@ -101,7 +127,7 @@ Shots:
 6. **Search (15 s).** Type a word in search; results appear. Caption: "Search."
 7. **Send (30 s).** Compose a new message to the same account, send it, show it arrive. Caption:
    "Send: SMTP with the same sign-in."
-8. **Organise (30 s).** Mark unread, star, archive one message, move one to Trash. Caption: "Flags,
+8. **Organise (30 s).** Mark unread, flag (Gmail's star), archive one message, move one to Trash. Caption: "Flags,
    archive and Trash, same as in Gmail."
 9. **Permanent delete (20 s).** Open Trash, delete one message for good, show the confirmation
    dialog, confirm. Caption: "Permanent delete: only from Trash, only after confirming."
