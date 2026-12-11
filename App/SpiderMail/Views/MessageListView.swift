@@ -135,10 +135,11 @@ struct MessageListView: View {
     var tabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                tabButton(nil, "All", model.tabCounts.values.reduce(0, +))
                 ForEach(model.shownTabs, id: \.self) { tab in
                     tabButton(tab, tab.title, model.tabCounts[tab] ?? 0)
                 }
+                // Every tab in one list, last: for looking across tabs, not the place to start.
+                tabButton(nil, "All", model.tabCounts.values.reduce(0, +))
             }
             .padding(.horizontal, 14)
         }

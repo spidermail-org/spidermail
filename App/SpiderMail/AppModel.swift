@@ -756,8 +756,9 @@ final class AppModel {
 
     // MARK: Tabs
 
-    /// The inbox tab (nil = All). Only applies to inbox views.
-    var inboxTab: MailCategory? {
+    /// The inbox tab (nil = All). Only applies to inbox views. Primary at launch, like Gmail;
+    /// it stays as chosen while the app runs.
+    var inboxTab: MailCategory? = .primary {
         didSet { guard inboxTab != oldValue else { return }; selection = []; reloadMessages() }
     }
     private(set) var tabCounts: [MailCategory: Int] = [:]
