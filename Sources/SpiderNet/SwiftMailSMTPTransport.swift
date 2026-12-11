@@ -27,8 +27,18 @@ public struct SwiftMailSMTPTransport: SMTPTransport {
         ledger?.record(.smtp, endpoint: endpoint, accountID: accountID,
                        detail: "Send to \(message.allRecipients.count) recipient\(message.allRecipients.count == 1 ? "" : "s")")
         let server = SMTPServer(host: endpoint.host, port: endpoint.port, transportSecurity: endpoint.security.swiftMail)
+        // Reaching the server at all is its own step, with its own plain message: networks that
+        // block the sending ports (seen on the owner's: 465 and 587 timed out for every provider
+        // while IMAP worked) otherwise fail with an error that says nothing a person can use.
         do {
             try await server.connect()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try? await server.disconnect()
+            throw SendFailure.retryable("Can't reach \(endpoint.host) on port \(endpoint.port). This network may block sending mail.")
+        }
+        do {
             switch credential {
             case .password(let password): try await server.login(username: username, password: password)
             case .oauth(let tokens): try await server.authenticateXOAUTH2(email: username, accessToken: try await tokens.accessToken())

@@ -2201,6 +2201,8 @@ final class AppModel {
         let subject: String
         let to: String
         let at: Date
+        /// Set when this is not a Send Later but a send that failed and is waiting to be tried again.
+        var retryReason: String?
     }
     private(set) var scheduled: [ScheduledSummary] = []
 
@@ -2440,7 +2442,15 @@ final class AppModel {
                 var problems = result.returnedToDrafts.map { "\"\($0.subject)\" is back in Drafts. \($0.note)" }
                 problems += result.sentCopyFailures
                 if !problems.isEmpty { self.lastError = problems.joined(separator: "\n\n") }
-                if result.retrying > 0 { self.scheduleSendFlush(accountID, after: 30) }
+                if let retry = result.retries.first {
+                    // Never quiet: say that it did not go, why, and when the next try is.
+                    let wait = max(1, Int(retry.nextAttempt.timeIntervalSinceNow.rounded()))
+                    let when = wait < 90 ? "\(wait) s" : "\(Int((Double(wait) / 60).rounded())) min"
+                    let subject = retry.subject.isEmpty ? "(no subject)" : retry.subject
+                    self.status = "Not sent yet: \"\(subject)\". \(retry.reason) Trying again in \(when)."
+                    self.debugLog("send retry: \(retry.reason) next in \(wait) s")
+                    self.scheduleSendFlush(accountID, after: Double(wait) + 1)
+                }
                 self.reloadDrafts()
             } catch {
                 self?.report(error)
@@ -2460,10 +2470,13 @@ final class AppModel {
         // Send Later: queued messages more than a minute out (the 10-second Undo Send ones are not listed).
         scheduled = accounts.flatMap { account in
             ((try? store.outgoing(accountID: account.id)) ?? []).compactMap { record -> ScheduledSummary? in
-                guard let id = record.id, record.state == .queued, record.notBefore.timeIntervalSinceNow > 60,
+                // A send that failed and waits for its next try is listed however soon that is.
+                let retrying = record.attempts > 0
+                guard let id = record.id, record.state == .queued, retrying || record.notBefore.timeIntervalSinceNow > 60,
                       let message = try? OutgoingMessage.decoded(record.payload) else { return nil }
                 return ScheduledSummary(id: id, accountID: account.id, subject: message.subject.isEmpty ? "(no subject)" : message.subject,
-                                        to: MailAddress.formatList(message.to), at: record.notBefore)
+                                        to: MailAddress.formatList(message.to), at: record.notBefore,
+                                        retryReason: retrying ? (record.lastError ?? "The last try failed.") : nil)
             }
         }.sorted { $0.at < $1.at }
     }

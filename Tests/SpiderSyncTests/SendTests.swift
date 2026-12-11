@@ -102,6 +102,10 @@ actor FakeSMTP: SMTPTransport {
             let r = try await s.flushSends(now: now)
             if attempt < AccountSyncer.maxSendAttempts {
                 #expect(r.retrying == 1)
+                // The app is told what is being retried, why and when, so it never goes quiet.
+                #expect(r.retries.map(\.subject) == ["Flaky"])
+                #expect(r.retries.first?.reason == "421 try later")
+                #expect(r.retries.first?.nextAttempt == now.addingTimeInterval(30 * pow(2, Double(attempt - 1))))
                 #expect(try await s.flushSends(now: now).sent == 0)  // not due again yet: backoff
             } else {
                 #expect(r.returnedToDrafts.first?.note.contains("after 5 attempts") == true)

@@ -9,10 +9,18 @@ public struct SendTicket: Sendable, Equatable {
 public struct SendResult: Sendable, Equatable {
     public var sent = 0
     public var retrying = 0
+    /// What is being tried again, so the app can say so instead of going quiet.
+    public var retries: [Retry] = []
     /// Messages given up on; each is a draft again, with a note saying why.
     public var returnedToDrafts: [ReturnedDraft] = []
     /// Sent fine, but the copy could not be saved to Sent.
     public var sentCopyFailures: [String] = []
+
+    public struct Retry: Sendable, Equatable {
+        public var subject: String
+        public var reason: String
+        public var nextAttempt: Date
+    }
 
     public struct ReturnedDraft: Sendable, Equatable {
         public var draftID: Int64
@@ -168,11 +176,13 @@ extension AccountSyncer {
                 try? store.recordContacts(message.allRecipients.map { (name: $0.name, address: $0.address) })
                 if let failure = await saveCopyToSent(message) { result.sentCopyFailures.append(failure) }
             } catch let failure as SendFailure {
+                SyncTrace.note("send failed (attempt \(record.attempts + 1)): \(failure)")
                 switch failure {
                 case .retryable(let reason) where record.attempts + 1 < Self.maxSendAttempts:
                     let backoff = 30 * pow(2, Double(record.attempts))  // 30 s, 1 min, 2 min, 4 min
                     try store.requeueOutgoing(id: id, error: reason, notBefore: now.addingTimeInterval(backoff))
                     result.retrying += 1
+                    result.retries.append(.init(subject: message.subject, reason: reason, nextAttempt: now.addingTimeInterval(backoff)))
                 case .retryable(let reason):
                     try returnToDrafts(id, message, "Could not send after \(Self.maxSendAttempts) attempts: \(reason)", &result)
                 case .permanent(let reason):

@@ -208,13 +208,17 @@ struct SidebarView: View {
 
     var scheduledBlock: some View {
         VStack(alignment: .leading, spacing: 2) {
-            sectionLabel("Scheduled")
+            sectionLabel(model.scheduled.contains { $0.retryReason == nil } ? "Scheduled" : "Waiting to send")
             ForEach(model.scheduled) { item in
-                SidebarRow(icon: .symbol("clock.arrow.circlepath", .secondary), title: item.subject,
-                           subtitle: item.at.formatted(date: .abbreviated, time: .shortened), selected: false, compact: true) {
+                SidebarRow(icon: .symbol(item.retryReason == nil ? "clock.arrow.circlepath" : "exclamationmark.arrow.circlepath", .secondary),
+                           title: item.subject,
+                           subtitle: item.retryReason == nil ? item.at.formatted(date: .abbreviated, time: .shortened)
+                                                             : "Not sent yet · next try \(item.at.formatted(date: .omitted, time: .shortened))",
+                           selected: false, compact: true) {
                     model.cancelScheduled(item)
                 }
-                .help("To \(item.to). Click to cancel and edit it as a draft. Sent only while Spider Mail is open.")
+                .help(item.retryReason.map { "To \(item.to). \($0) Click to stop trying and edit it as a draft." }
+                      ?? "To \(item.to). Click to cancel and edit it as a draft. Sent only while Spider Mail is open.")
             }
         }
     }
