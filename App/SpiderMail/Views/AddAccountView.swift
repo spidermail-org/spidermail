@@ -47,11 +47,11 @@ struct AddAccountView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         if provider?.showsGoogle ?? true {
-                            providerButton("Continue with Google", detail: "Gmail, Google Workspace",
+                            providerButton("Continue with Google", mark: .google, detail: "Gmail, Google Workspace",
                                            available: model.googleSignInAvailable) { Task { await signInWithGoogle() } }
                         }
                         if provider?.showsMicrosoft ?? true {
-                            providerButton("Continue with Microsoft", detail: "Outlook.com, Microsoft 365",
+                            providerButton("Continue with Microsoft", mark: .microsoft, detail: "Outlook.com, Microsoft 365",
                                            available: model.microsoftSignInAvailable) { Task { await signInWithMicrosoft() } }
                         }
                         if showsProviderSignIn { note(providerNote) }
@@ -168,11 +168,11 @@ struct AddAccountView: View {
         Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 
-    private func providerButton(_ title: String, detail: String, available: Bool, action: @escaping () -> Void) -> some View {
+    private func providerButton(_ title: String, mark: ProviderMark, detail: String, available: Bool, action: @escaping () -> Void) -> some View {
         let enabled = available && hasAddress && !working
         return Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: "person.badge.key").font(.system(size: 14)).foregroundStyle(Theme.accent).frame(width: 22)
+                mark.frame(width: 16, height: 16).frame(width: 22)
                 Text(title).font(.system(size: 13.5, weight: .medium))
                 Text(available ? detail : "not set up in this build").font(.system(size: 12)).foregroundStyle(.secondary)
                 Spacer()
@@ -241,6 +241,31 @@ struct AddAccountView: View {
             try await model.addAccount(config, password: password)
         } catch {
             self.error = "Could not sign in: \(error)"
+        }
+    }
+}
+
+/// The provider's own mark on its sign-in row, so it is clear whose page opens. The only place
+/// provider marks are used; onboarding tiles stay letters and symbols.
+enum ProviderMark: View {
+    case google, microsoft
+
+    var body: some View {
+        switch self {
+        case .google:
+            // Asset `GoogleG`: an SVG whose four paths each carry their own fill.
+            Image("GoogleG").resizable().interpolation(.high).scaledToFit()
+        case .microsoft:
+            Grid(horizontalSpacing: 1, verticalSpacing: 1) {
+                GridRow {
+                    Color(red: 0xF2 / 255, green: 0x50 / 255, blue: 0x22 / 255)
+                    Color(red: 0x7F / 255, green: 0xBA / 255, blue: 0x00 / 255)
+                }
+                GridRow {
+                    Color(red: 0x00 / 255, green: 0xA4 / 255, blue: 0xEF / 255)
+                    Color(red: 0xFF / 255, green: 0xB9 / 255, blue: 0x00 / 255)
+                }
+            }
         }
     }
 }
