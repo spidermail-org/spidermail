@@ -17,7 +17,10 @@ struct AddAccountView: View {
     @State private var showServers = false
 
     private var provider: MailProvider? { model.addAccountProvider }
-    private var showsProviderSignIn: Bool { (provider?.showsGoogle ?? true) || (provider?.showsMicrosoft ?? true) }
+    /// The Microsoft row is hidden while this build has no Microsoft client ID: a dimmed button
+    /// nobody can use only raises questions.
+    private var showsMicrosoftRow: Bool { (provider?.showsMicrosoft ?? true) && model.microsoftSignInAvailable }
+    private var showsProviderSignIn: Bool { (provider?.showsGoogle ?? true) || showsMicrosoftRow }
     private var hasAddress: Bool { email.contains("@") }
     private var canSignIn: Bool { !working && !email.isEmpty && !password.isEmpty && !host.isEmpty && Int(port) != nil }
 
@@ -50,7 +53,7 @@ struct AddAccountView: View {
                             providerButton("Continue with Google", mark: .google, detail: "Gmail, Google Workspace",
                                            available: model.googleSignInAvailable) { Task { await signInWithGoogle() } }
                         }
-                        if provider?.showsMicrosoft ?? true {
+                        if showsMicrosoftRow {
                             providerButton("Continue with Microsoft", mark: .microsoft, detail: "Outlook.com, Microsoft 365",
                                            available: model.microsoftSignInAvailable) { Task { await signInWithMicrosoft() } }
                         }
@@ -67,7 +70,7 @@ struct AddAccountView: View {
                         SecureField("From your provider's security settings", text: $password)
                             .onSubmit { if canSignIn { Task { await signIn() } } }
                     }
-                    note(provider?.passwordNote ?? "Gmail, iCloud, Yahoo and Fastmail give app passwords. It is kept in your Keychain.")
+                    note(passwordNote ?? "Gmail, iCloud, Yahoo and Fastmail give app passwords. It is kept in your Keychain.")
 
                     serverSettings
 
@@ -105,12 +108,21 @@ struct AddAccountView: View {
         .background(Theme.card)
     }
 
+    /// The Outlook note points at the Microsoft button, so it changes when that button is hidden.
+    private var passwordNote: String? {
+        if provider == .outlook && !showsMicrosoftRow {
+            return "Microsoft sign-in is not in this build yet. An app password works only where your organisation allows it."
+        }
+        return provider?.passwordNote
+    }
+
     private var providerNote: String {
-        if !model.googleSignInAvailable && !model.microsoftSignInAvailable {
-            return "This build has no Google or Microsoft sign-in set up. Use an app password below."
+        if !model.googleSignInAvailable && !showsMicrosoftRow {
+            return "This build has no Google sign-in set up. Use an app password below."
         }
         if !hasAddress { return "Type your address first. Your browser then opens the provider's own sign-in page; Spider Mail never sees that password." }
-        return "Your browser opens the provider's own sign-in page; Spider Mail never sees that password. Outlook.com: turn on IMAP first in its Settings › Mail › Forwarding and IMAP."
+        let base = "Your browser opens the provider's own sign-in page; Spider Mail never sees that password."
+        return showsMicrosoftRow ? base + " Outlook.com: turn on IMAP first in its Settings › Mail › Forwarding and IMAP." : base
     }
 
     private var serverSettings: some View {

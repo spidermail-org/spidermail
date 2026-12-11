@@ -14,19 +14,25 @@ struct RootView: View {
         @Bindable var model = model
         ZStack {
             WindowBackground().ignoresSafeArea()
-            HStack(spacing: 10) {
-                if !sidebarCollapsed {
-                    SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
-                        .frame(width: 250)
-                        .card(Theme.sidebarCard)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
+            Group {
+                if model.hasNoAccounts {
+                    NoAccountView().frame(maxWidth: .infinity, maxHeight: .infinity).card()
+                } else {
+                HStack(spacing: 10) {
+                    if !sidebarCollapsed {
+                        SidebarView(collapse: { withAnimation(.snappy) { sidebarCollapsed = true } })
+                            .frame(width: 250)
+                            .card(Theme.sidebarCard)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
+                    }
+                    MessageListView(sidebarCollapsed: sidebarCollapsed,
+                                    expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
+                        .frame(minWidth: 320, idealWidth: 390, maxWidth: 440)
+                        .card()
+                    ReaderView()
+                        .frame(minWidth: 420, maxWidth: .infinity)
                 }
-                MessageListView(sidebarCollapsed: sidebarCollapsed,
-                                expandSidebar: { withAnimation(.snappy) { sidebarCollapsed = false } })
-                    .frame(minWidth: 320, idealWidth: 390, maxWidth: 440)
-                    .card()
-                ReaderView()
-                    .frame(minWidth: 420, maxWidth: .infinity)
+                }
             }
             .padding(10)
             if model.showOnboarding {
@@ -89,6 +95,33 @@ struct RootView: View {
         } message: {
             Text(model.lastError ?? "")
         }
+    }
+}
+
+/// The whole window while no account is on this Mac (the last one was removed, or the sign-in
+/// sheet was closed): nothing here can work without one, so nothing else is offered.
+struct NoAccountView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "envelope.badge.person.crop")
+                .font(.system(size: 34, weight: .light)).foregroundStyle(Theme.accent)
+            Text("No account on this Mac").font(.system(size: 20, weight: .semibold))
+            Text(model.status.hasPrefix("Removed") ? model.status + ". Nothing on the mail server was changed."
+                                                   : "Add a mail account to read and send mail here.")
+                .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Button { model.showAddAccount = true } label: {
+                Text("Add Account")
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 22).frame(height: 36)
+                    .background(Theme.accent, in: .capsule)
+            }
+            .buttonStyle(.plain).keyboardShortcut(.defaultAction).padding(.top, 4)
+            SettingsLink { Text("Settings").font(.system(size: 12.5)).foregroundStyle(.secondary) }
+                .buttonStyle(.plain)
+        }
+        .padding(40)
     }
 }
 

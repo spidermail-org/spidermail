@@ -59,9 +59,30 @@ final class AccountRuntime {
 @MainActor @Observable
 final class AppModel {
     private(set) var accounts: [AccountConfig] = []
+    /// The saved accounts were read and there are none: the window shows one "add an account"
+    /// card, not an empty list, search and chat with nothing behind them.
+    var hasNoAccounts: Bool { accountsLoaded && accounts.isEmpty }
+    private var accountsLoaded = false
     private var runtimes: [String: AccountRuntime] = [:]
     private(set) var unread: [FolderRef: Int] = [:]
     private(set) var messages: [StoredMessage] = []
+    /// The list is empty because its mail has not been fetched yet (an account still connecting,
+    /// a folder never synced), not because there is none: the list shows a spinner, not "No Messages".
+    var listLoading: Bool {
+        guard messages.isEmpty, !isSearching, !accounts.isEmpty else { return false }
+        return selectedFolder == nil ? runtimes.isEmpty : folderAwaitingFirstSync
+    }
+    private var folderAwaitingFirstSync = false
+    private func awaitingFirstSync(_ ref: FolderRef?) -> Bool {
+        func never(_ account: String, _ name: String) -> Bool {
+            ((try? store?.folder(accountID: account, name: name))??.lastSyncedAt) == nil
+        }
+        switch ref {
+        case .folder(let account, let name): return runtimes[account] == nil || never(account, name)
+        case .allInboxes: return inboxFolders.isEmpty || inboxFolders.contains { never($0.accountID, $0.mailbox) }
+        default: return false
+        }
+    }
     private(set) var body: StoredBody?
     /// Conversation totals for list rows, keyed by the row (its newest message's id). Empty for
     /// lists that are not grouped (search, Flagged).
@@ -185,6 +206,7 @@ final class AppModel {
         }
         #endif
         accounts = AccountRegistry.load()
+        accountsLoaded = true
         guard !accounts.isEmpty else {
             debugLog("start: no saved accounts, showing sign-in")
             // The welcome steps once; after that (all accounts removed) just the sign-in sheet.
@@ -805,6 +827,7 @@ final class AppModel {
 
     private func reloadMessages() {
         guard let store else { messages = []; return }
+        folderAwaitingFirstSync = awaitingFirstSync(selectedFolder)
         conversationInfo = [:]
         if isSearching {
             let local = (try? store.search(searchText, limit: 300)) ?? []
@@ -1109,8 +1132,13 @@ final class AppModel {
                     guard let self else { return }
                     self.reloadMessages()
                     self.status = report.added > 0 ? "\(report.added) new in \(folder)" : "\(folder) up to date"
+                    // Bodies of the newest mail here, so opening one does not wait for the server.
+                    if (try? await syncer.prefetchBodies(mailbox: folder, newest: 20)) ?? 0 > 0, !Task.isCancelled {
+                        self.reloadMessages()
+                    }
                 }
             } catch {
+                self?.folderAwaitingFirstSync = false  // the error is shown; do not spin for ever
                 self?.report(error)
             }
         }

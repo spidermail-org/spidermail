@@ -151,7 +151,9 @@ actor FakeIMAPSession: IMAPSession {
     var failSelects = 0
     func setSelectFailures(_ n: Int) { failSelects = n }
 
+    private(set) var selects = 0
     func select(_ folder: String) async throws -> FolderStatus {
+        selects += 1
         if failSelects > 0 { failSelects -= 1; throw InjectedFailure() }
         selected = folder
         if let selectDelay { try await Task.sleep(for: selectDelay) }
@@ -417,6 +419,29 @@ actor FakeIMAPSession: IMAPSession {
         #expect(rows.suffix(2).allSatisfy { $0.snippet.isEmpty })
         #expect(rows.allSatisfy { !$0.seen })
         #expect(try await s.prefetchBodies(mailbox: "INBOX", newest: 3) == 0)  // already there
+    }
+
+    @Test func previewsDownloadInGroupsWithOneSelectEach() async throws {
+        for i in 1...7 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        let before = await server.selects
+        #expect(try await s.prefetchBodies(mailbox: "INBOX", newest: 7) == 7)
+        #expect(await server.selects - before == 3)  // groups of 3, 3 and 1
+        #expect(await server.rawFetches == 7)
+    }
+
+    @Test func aMessageOpenedWhilePreviewsDownloadIsFetchedOnce() async throws {
+        for i in 1...6 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        async let previews = s.prefetchBodies(mailbox: "INBOX", newest: 6)
+        async let opened = s.body(mailbox: "INBOX", uid: 6)
+        _ = try await previews
+        #expect(try await opened.text?.contains("Body of") == true)
+        #expect(await server.rawFetches == 6)  // whoever got there second used the stored copy
     }
 
     @Test func syncingSentThreadsMyReplyIntoTheInboxConversation() async throws {

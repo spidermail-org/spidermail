@@ -354,9 +354,18 @@ public actor AccountSyncer {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
+                    // Mail first, on the connection we already hold: the watch needs a second
+                    // connection and its own sign-in (1.8 s on Gmail, measured 2026-12-11), and
+                    // the folder used to stay empty on screen for that long.
+                    continuation.yield(try await self.syncFolder(folder))
                     let watch = try await self.session.watch(folder: folder)
                     defer { Task { await watch.stop() } }
-                    continuation.yield(try await self.syncFolder(folder))
+                    // What changed while the watch was being set up would otherwise wait for
+                    // the next signal.
+                    let again = try await self.syncFolder(folder)
+                    if again.added + again.flagChanges + again.deleted + again.retabbed > 0 || again.wasReset {
+                        continuation.yield(again)
+                    }
                     for await _ in watch.changes {
                         try Task.checkCancellation()
                         SyncTrace.note("\(folder): the server signalled a change")
@@ -377,37 +386,65 @@ public actor AccountSyncer {
 
     /// Returns the cached body, or downloads it (without marking it read), runs it through the
     /// privacy pipeline with remote content blocked, and caches it in the encrypted store.
+    /// The message the user is waiting for: it goes ahead of queued background work (inbox
+    /// checks, previews), behind only the operation already running.
     public func body(mailbox: String, uid: Int64) async throws -> StoredBody {
         guard let message = try store.message(accountID: accountID, mailbox: mailbox, uid: uid), let rowID = message.id
         else { throw SyncError.unknownMessage(uid: uid) }
         if let cached = try store.body(messageRowID: rowID) { return cached }
 
-        let raw = try await exclusive {
+        let raw: Data? = try await exclusive(first: true) {
+            // A preview download may have stored it while we waited for the connection.
+            if try store.body(messageRowID: rowID) != nil { return nil }
             _ = try await selectVerified(mailbox)
             return try await session.fetchRawMessage(uid: UInt32(uid))
         }
+        if raw == nil, let cached = try store.body(messageRowID: rowID) { return cached }
+        guard let raw else { throw SyncError.unknownMessage(uid: uid) }
+        return try keep(raw: raw, messageRowID: rowID)
+    }
+
+    private func keep(raw: Data, messageRowID rowID: Int64) throws -> StoredBody {
         let body = try Self.render(raw: raw, messageRowID: rowID, pipeline: pipeline, allowRemoteContent: false)
         try store.saveBody(body)
         try store.setSnippet(messageRowID: rowID, Self.snippet(text: body.text, html: body.html))
         return body
     }
 
-    /// Downloads bodies for the newest messages of a folder that do not have one yet, so the
-    /// list can show previews. BODY.PEEK (nothing is marked read); messages over `maxSize`
-    /// bytes are skipped. Returns how many bodies were fetched.
-    @discardableResult
+    /// Downloads bodies nobody asked for yet, so opening them is instant. A few per turn with
+    /// the connection (one SELECT for the group), so a message the user opens waits for one
+    /// group at most.
     public func prefetchBodies(mailbox: String, newest limit: Int = 30, maxSize: Int64 = 1_000_000) async throws -> Int {
         let candidates = try store.messages(accountID: accountID, mailbox: mailbox, limit: limit)
             .filter { ($0.size ?? 0) <= maxSize }
-        var fetched = 0
+        var missing: [(rowID: Int64, uid: Int64)] = []
         for message in candidates {
             guard let rowID = message.id, try store.body(messageRowID: rowID) == nil else { continue }
+            missing.append((rowID, message.uid))
+        }
+        var fetched = 0
+        var rest = missing[...]
+        while !rest.isEmpty {
             try Task.checkCancellation()
-            _ = try await body(mailbox: mailbox, uid: message.uid)
-            fetched += 1
+            let group = rest.prefix(Self.prefetchGroup)
+            rest = rest.dropFirst(Self.prefetchGroup)
+            let raws: [(rowID: Int64, raw: Data)] = try await exclusive {
+                var out: [(rowID: Int64, raw: Data)] = []
+                var selected = false
+                for item in group where try store.body(messageRowID: item.rowID) == nil {
+                    if !selected { _ = try await selectVerified(mailbox); selected = true }
+                    out.append((item.rowID, try await session.fetchRawMessage(uid: UInt32(item.uid))))
+                }
+                return out
+            }
+            for item in raws {
+                _ = try keep(raw: item.raw, messageRowID: item.rowID)
+                fetched += 1
+            }
         }
         return fetched
     }
+    static let prefetchGroup = 3
 
     /// Parses raw RFC 822 and builds a safe body. Also used to re-render with remote content
     /// allowed ("Load Images") from the stored raw source, without touching the network.
@@ -440,9 +477,10 @@ public actor AccountSyncer {
 
     /// Runs `operation` with the IMAP session to itself (FIFO). Not re-entrant: never call
     /// `exclusive` from inside an operation.
-    func exclusive<T>(_ operation: () async throws -> T) async throws -> T {
+    /// `first` puts the caller at the head of the queue (something the user is waiting for).
+    func exclusive<T>(first: Bool = false, _ operation: () async throws -> T) async throws -> T {
         if sessionBusy {
-            await withCheckedContinuation { sessionWaiters.append($0) }
+            await withCheckedContinuation { first ? sessionWaiters.insert($0, at: 0) : sessionWaiters.append($0) }
         } else {
             sessionBusy = true
         }

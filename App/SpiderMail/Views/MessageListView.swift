@@ -46,7 +46,13 @@ struct MessageListView: View {
                 .onKeyPress(phases: .down) { press in handleKey(press, proxy: proxy) }
             }
             .overlay {
-                if model.messages.isEmpty, model.isSearching {
+                if model.listLoading {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text(model.selectedFolder == nil ? "Connecting…" : "Loading mail…")
+                            .font(.system(size: 12.5)).foregroundStyle(.secondary)
+                    }
+                } else if model.messages.isEmpty, model.isSearching {
                     ContentUnavailableView.search(text: model.searchText)
                 } else if model.messages.isEmpty, model.selectedFolder != nil {
                     ContentUnavailableView("No Messages", systemImage: "tray")

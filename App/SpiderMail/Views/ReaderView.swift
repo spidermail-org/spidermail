@@ -67,13 +67,17 @@ struct ReaderView: View {
 
     /// Subject first, then who and when; the actions share one strip on the right.
     func header(_ m: StoredMessage) -> some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .top, spacing: 12) {
             Avatar(name: m.fromName, address: m.fromAddress, size: 40,
                    ring: model.accounts.count > 1 ? model.accountColor(m.accountID) : nil)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    // Up to three lines: one line cut most subjects short beside the tool strip.
+                    // Anything longer still shows whole on hover.
                     Text(m.subject.isEmpty ? "(no subject)" : m.subject)
-                        .font(.system(size: 16, weight: .semibold)).lineLimit(1).textSelection(.enabled)
+                        .font(.system(size: 16, weight: .semibold)).lineLimit(3).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(m.subject)
                     if m.flagged { Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(Theme.flag) }
                 }
                 HStack(spacing: 5) {
@@ -107,6 +111,7 @@ struct ReaderView: View {
                 moreMenu
             }
             .padding(3)
+            .fixedSize()
             .background(Theme.field, in: .rect(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
         }
