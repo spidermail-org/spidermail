@@ -582,6 +582,11 @@ final class AppModel {
         if let first = accounts.first, selectedFolder == nil {
             selectedFolder = accounts.count > 1 ? .allInboxes : folders(of: first.id).first { $0.role == "inbox" }.map { .folder(account: first.id, name: $0.name) }
         }
+        // Counts and lists built from the removed account's mail (All inboxes, To Reply, the
+        // chat's "Waiting on you") must not outlive it.
+        selection = []
+        updateAllInboxesUnread()
+        reloadMessages()
         if accounts.isEmpty { messages = []; showAddAccount = true }
         status = "Removed \(config.email) from this Mac"
     }

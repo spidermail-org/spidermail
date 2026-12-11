@@ -30,10 +30,10 @@ struct AddAccountView: View {
                         .font(.system(size: 12.5)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if !model.accounts.isEmpty || model.showOnboarding {
-                    RoundIconButton(systemImage: "xmark", help: "Cancel", tipAnchor: .trailing) { model.showAddAccount = false }
-                        .keyboardShortcut(.cancelAction)
-                }
+                // Always closable: an open sheet blocks Quit, so a sheet without Cancel left the
+                // app impossible to quit once the last account was removed.
+                RoundIconButton(systemImage: "xmark", help: "Cancel", tipAnchor: .trailing) { model.showAddAccount = false }
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 14)
 
