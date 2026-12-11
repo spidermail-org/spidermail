@@ -12,8 +12,8 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.10.2"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "0.10.3"
+    CURRENT_PROJECT_VERSION: "9"
     ENABLE_HARDENED_RUNTIME: YES
 targets:
   SpiderMail:
