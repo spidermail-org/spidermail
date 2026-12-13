@@ -432,6 +432,70 @@ actor FakeIMAPSession: IMAPSession {
         #expect(await server.rawFetches == 7)
     }
 
+    @Test func olderMailLoadsFromBelowWhatIsHeld() async throws {
+        for i in 1...30 { await server.deliver("Message \(i)") }
+        let s = syncer(window: 10)
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        func held() throws -> [Int64] { try store.messages(accountID: "acct", mailbox: "INBOX", limit: 1000).map(\.uid).sorted() }
+        #expect(try held() == Array(21...30))
+        #expect(try await s.hasOlder("INBOX"))
+
+        // Asks for 5, gets the range it had to ask for (10 UIDs wide): no gap is left behind.
+        let first = try await s.loadOlder("INBOX", count: 5)
+        #expect(first == .init(added: 10, reachedStart: false))
+        #expect(try held() == Array(11...30))
+
+        let second = try await s.loadOlder("INBOX", count: 50)
+        #expect(second == .init(added: 10, reachedStart: true))
+        #expect(try held() == Array(1...30))
+        #expect(try await !s.hasOlder("INBOX"))
+        #expect(try await s.loadOlder("INBOX") == .init(added: 0, reachedStart: true))
+
+        // The folder list and later syncs keep the mark, and nothing loaded is lost.
+        try await s.syncFolderList()
+        await server.deliver("Message 31")
+        #expect(try await s.syncFolder("INBOX").added == 1)
+        #expect(try held() == Array(1...31))
+        #expect(try await !s.hasOlder("INBOX"))
+    }
+
+    @Test func olderMailSkipsGapsAndSingleSearchHits() async throws {
+        for i in 1...60 { await server.deliver("Message \(i)") }
+        // UIDs 31...50 were deleted on the server long ago: a wide hole below the window.
+        for uid in UInt32(31)...50 { await server.expungeQuietly(uid) }
+        let s = syncer(window: 10)
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        let report = try await s.loadOlder("INBOX", count: 4)
+        // First range 43...50 is empty, the next (27...42) holds 27...30.
+        #expect(report == .init(added: 4, reachedStart: false))
+        let held = try store.messages(accountID: "acct", mailbox: "INBOX", limit: 1000).map(\.uid).sorted()
+        #expect(held == Array(27...30) + Array(51...60))
+    }
+
+    @Test func aSmallFolderHasNothingOlder() async throws {
+        for i in 1...6 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        #expect(try await !s.hasOlder("INBOX"))  // never synced: nothing to ask yet
+        _ = try await s.syncFolder("INBOX")
+        #expect(try await !s.hasOlder("INBOX"))
+    }
+
+    @Test func previewsForChosenMessagesOnly() async throws {
+        for i in 1...6 { await server.deliver("Message \(i)") }
+        let s = syncer()
+        try await s.syncFolderList()
+        _ = try await s.syncFolder("INBOX")
+        #expect(try await s.prefetchBodies(mailbox: "INBOX", uids: [2, 5, 99]) == 2)  // 99 is not a message
+        let rows = try store.messages(accountID: "acct", mailbox: "INBOX")
+        #expect(Set(rows.filter { !$0.snippet.isEmpty }.map(\.uid)) == [2, 5])
+        #expect(try store.downloadedBodies(among: rows.compactMap(\.id)) == Set(rows.filter { [2, 5].contains($0.uid) }.compactMap(\.id)))
+        #expect(rows.allSatisfy { !$0.seen })
+        #expect(try await s.prefetchBodies(mailbox: "INBOX", uids: [2, 5]) == 0)
+    }
+
     @Test func aMessageOpenedWhilePreviewsDownloadIsFetchedOnce() async throws {
         for i in 1...6 { await server.deliver("Message \(i)") }
         let s = syncer()

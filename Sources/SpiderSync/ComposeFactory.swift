@@ -176,3 +176,13 @@ extension Array where Element: Hashable {
         return filter { seen.insert($0).inserted }
     }
 }
+
+extension MessageDetails {
+    public static func read(fromRaw raw: Data) -> MessageDetails? {
+        guard let header = try? EMLParser.parse(raw).header else { return nil }
+        return MessageDetails(from: ComposeFactory.addresses(header.fromAddresses),
+                              to: ComposeFactory.addresses(header.toAddresses),
+                              cc: ComposeFactory.addresses(header.ccAddresses),
+                              subject: header.subject)
+    }
+}

@@ -138,6 +138,10 @@ struct SettingsView: View {
                     get: { model.loadVerifiedImages }, set: { model.loadVerifiedImages = $0 }))
                 Text("Off: every message opens with remote images blocked. On: images load on their own when your mail provider confirms the message is really from its sender; other mail stays blocked. Loading an image tells its server that you opened the message, and known tracking pixels are removed either way.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Show logos of verified senders", isOn: Binding(
+                    get: { model.showBrandLogos }, set: { model.showBrandLogos = $0 }))
+                Text("Off: every sender shows as initials. On: for mail your provider confirms is from its sender, Spider Mail asks once per sender domain whether it publishes a verified logo (one DNS question through this Mac, then one download of the sender's mark certificate, which holds the logo). That download tells the certificate's host that someone using Spider Mail gets mail from that sender, not which message or who you are. Each lookup is listed in Network Activity, and logos are kept on this Mac. Turning it off removes them.")
+                    .font(.caption).foregroundStyle(.secondary)
                 if imageSenders.isEmpty {
                     Text("No senders yet. In a message, open the Images menu and choose Always Load Images.")
                         .font(.caption).foregroundStyle(.secondary)

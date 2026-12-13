@@ -16,12 +16,17 @@ public struct StoredFolder: Codable, Equatable, Sendable, FetchableRecord, Persi
     public var highestModSeq: Int64?
     public var messageCount: Int64
     public var lastSyncedAt: Date?
+    /// The lowest UID of the unbroken run of mail held from the newest down: older mail is
+    /// loaded from below it. 1 = everything is held. nil = synced before this was recorded.
+    /// (Server search stores single older messages too, so the lowest stored UID is not it.)
+    public var windowLow: Int64?
 
     public init(
         id: Int64? = nil, accountID: String, name: String, role: String?, selectable: Bool = true,
         uidValidity: Int64? = nil, uidNext: Int64? = nil, highestModSeq: Int64? = nil,
-        messageCount: Int64 = 0, lastSyncedAt: Date? = nil
+        messageCount: Int64 = 0, lastSyncedAt: Date? = nil, windowLow: Int64? = nil
     ) {
+        self.windowLow = windowLow
         self.id = id
         self.accountID = accountID
         self.name = name
@@ -169,6 +174,12 @@ extension MailStore {
         }
     }
 
+    static func registerWindowMigration(_ m: inout DatabaseMigrator) {
+        m.registerMigration("v20-folder-window") { db in
+            try db.alter(table: "folder") { t in t.add(column: "windowLow", .integer) }
+        }
+    }
+
     public func saveFolder(_ folder: StoredFolder) throws {
         try dbQueue.write { db in try folder.update(db) }
     }
@@ -182,7 +193,7 @@ extension MailStore {
             try db.execute(sql: "DELETE FROM pending_change WHERE accountID = ? AND mailbox = ?", arguments: [accountID, name])
             try db.execute(sql: "UPDATE draft SET serverFolder = NULL, serverUID = NULL WHERE accountID = ? AND serverFolder = ?", arguments: [accountID, name])
             try db.execute(
-                sql: "UPDATE folder SET uidValidity = NULL, uidNext = NULL, highestModSeq = NULL, lastSyncedAt = NULL WHERE accountID = ? AND name = ?",
+                sql: "UPDATE folder SET uidValidity = NULL, uidNext = NULL, highestModSeq = NULL, lastSyncedAt = NULL, windowLow = NULL WHERE accountID = ? AND name = ?",
                 arguments: [accountID, name]
             )
         }

@@ -27,13 +27,43 @@ import Testing
 
     func uids(_ q: String) throws -> [Int64] { try store.search(q).map(\.uid).sorted() }
 
+    @Test func newerThanKeepsRecentMailOnly() throws {
+        var recent = m(10, "Budget draft", from: "ana@work.example", name: "Ana", seen: true)
+        recent.date = Date().addingTimeInterval(-2 * 86_400)
+        var old = m(11, "Budget final", from: "ana@work.example", name: "Ana", seen: true)
+        old.date = Date().addingTimeInterval(-40 * 86_400)
+        try store.upsertThreaded([recent, old])
+        #expect(try uids("budget newer_than:7d") == [10])
+        #expect(try uids("budget newer_than:2m") == [10, 11])
+        #expect(try uids("from:ana newer_than:1w") == [10])
+        #expect(SearchQuery.parse("newer_than:1y").newerThanDays == 365)
+        #expect(SearchQuery.parse("newer_than:soon").text == "newer_than:soon")  // not a filter: searched as text
+        #expect(SearchQuery.parse("newer_than:7d").matchesFilters(recent))
+        #expect(!SearchQuery.parse("newer_than:7d").matchesFilters(old))
+    }
+
+    @Test func filterButtonsEditTheTypedText() {
+        let isRead: (String) -> Bool = { $0 == "is:unread" || $0 == "is:read" }
+        #expect(SearchQuery.editing("invoice", removing: isRead, adding: "is:unread") == "invoice is:unread")
+        #expect(SearchQuery.editing("invoice IS:Unread", removing: isRead) == "invoice")
+        #expect(SearchQuery.editing("is:read invoice", removing: isRead, adding: "is:unread") == "invoice is:unread")
+        // Quotes survive the round trip.
+        let edited = SearchQuery.editing(#"from:"Northwind Billing" "exact words" x"#, removing: { $0.hasPrefix("newer_than:") }, adding: "newer_than:30d")
+        #expect(edited == #"from:"Northwind Billing" "exact words" x newer_than:30d"#)
+        #expect(SearchQuery.parse(edited).from == ["northwind billing"])
+        #expect(SearchQuery.parse("invoice from:") == SearchQuery(text: "invoice"))  // "from:" alone waits for a name
+        // A suggested sender replaces the words typed so far.
+        #expect(SearchQuery.editing("mar is:unread", removing: { !$0.contains(":") }, adding: "from:marie@tally.example")
+                == "is:unread from:marie@tally.example")
+    }
+
     @Test func parse() {
         let q = SearchQuery.parse(#"invoice from:"Northwind Billing" is:unread has:attachment is:starred word:x"#)
         #expect(q.text == "invoice word:x")
         #expect(q.from == ["northwind billing"])
         #expect(q.unread == true && q.flagged && q.hasAttachment)
         #expect(SearchQuery.parse("is:read").unread == false)
-        #expect(SearchQuery.parse("from:").text == "from:")    // empty value: just text
+        #expect(SearchQuery.parse("from:").isEmpty)  // a sender still being typed is not a word to search for
         #expect(SearchQuery.parse("   ").isEmpty)
     }
 

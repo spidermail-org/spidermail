@@ -4,6 +4,7 @@ import GRDB
 /// A search as typed: free text plus Gmail-style filters.
 ///
 ///   from:elin   from:"Elin Lindqvist"   is:unread   is:read   is:flagged (is:starred)   has:attachment
+///   newer_than:7d (also w, m, y: weeks, months of 30 days, years of 365)
 ///
 /// Anything else, including an unknown `word:value`, is searched as text. Several `from:` must
 /// all match, as in Gmail.
@@ -14,12 +15,43 @@ public struct SearchQuery: Equatable, Sendable {
     public var unread: Bool?
     public var flagged = false
     public var hasAttachment = false
+    /// newer_than: only mail from the last this many days.
+    public var newerThanDays: Int?
 
-    public init(text: String = "", from: [String] = [], unread: Bool? = nil, flagged: Bool = false, hasAttachment: Bool = false) {
+    public init(text: String = "", from: [String] = [], unread: Bool? = nil, flagged: Bool = false, hasAttachment: Bool = false,
+                newerThanDays: Int? = nil) {
         self.text = text; self.from = from; self.unread = unread; self.flagged = flagged; self.hasAttachment = hasAttachment
+        self.newerThanDays = newerThanDays
     }
 
-    public var hasFilters: Bool { !from.isEmpty || unread != nil || flagged || hasAttachment }
+    public var hasFilters: Bool { !from.isEmpty || unread != nil || flagged || hasAttachment || newerThanDays != nil }
+
+    /// "7d", "2w", "1m", "1y" as days; nil for anything else.
+    static func days(_ value: String) -> Int? {
+        guard let unit = value.last, let n = Int(value.dropLast()), n > 0, n < 10_000 else { return nil }
+        switch unit {
+        case "d": return n
+        case "w": return n * 7
+        case "m": return n * 30
+        case "y": return n * 365
+        default: return nil
+        }
+    }
+
+    /// The search text with some filters taken out and one put in: what a filter button does.
+    /// The typed text stays the one source of truth, so buttons and typing never disagree.
+    public static func editing(_ input: String, removing: (String) -> Bool, adding: String? = nil) -> String {
+        var kept = tokens(input).filter { !removing($0.lowercased()) }
+        if let adding { kept.append(adding) }
+        return kept.map { token -> String in
+            guard token.contains(where: \.isWhitespace) else { return token }
+            // Put back the quotes `tokens` removed.
+            if let colon = token.firstIndex(of: ":"), !token[..<colon].contains(where: \.isWhitespace) {
+                return token[...colon] + "\"" + token[token.index(after: colon)...] + "\""
+            }
+            return "\"" + token + "\""
+        }.joined(separator: " ")
+    }
     public var isEmpty: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty && !hasFilters }
 
     public static func parse(_ input: String) -> SearchQuery {
@@ -29,6 +61,8 @@ public struct SearchQuery: Equatable, Sendable {
             let lower = token.lowercased()
             if lower.hasPrefix("from:"), token.count > 5 {
                 q.from.append(String(token.dropFirst(5)).lowercased())
+            } else if lower == "from:" {
+                continue  // a sender still being typed: not a word to search for
             } else if lower == "is:unread" {
                 q.unread = true
             } else if lower == "is:read" {
@@ -37,6 +71,8 @@ public struct SearchQuery: Equatable, Sendable {
                 q.flagged = true
             } else if ["has:attachment", "has:attachments", "has:file", "has:files"].contains(lower) {
                 q.hasAttachment = true
+            } else if lower.hasPrefix("newer_than:"), let days = days(String(lower.dropFirst(11))) {
+                q.newerThanDays = days
             } else {
                 words.append(token)
             }
@@ -68,6 +104,7 @@ public struct SearchQuery: Equatable, Sendable {
         if let unread, m.seen == unread { return false }
         if flagged, !m.flagged { return false }
         if hasAttachment, m.hasAttachment != true { return false }
+        if let newerThanDays, (m.date ?? .distantPast) < Date().addingTimeInterval(-Double(newerThanDays) * 86_400) { return false }
         for term in from where !(m.fromAddress.lowercased().contains(term) || m.fromName.lowercased().contains(term)) {
             return false
         }
@@ -153,6 +190,10 @@ extension MailStore {
         }
         if query.flagged { clauses.append("message.flagged = 1") }
         if query.hasAttachment { clauses.append("message.hasAttachment = 1") }
+        if let days = query.newerThanDays {
+            clauses.append("message.date >= ?")
+            arguments += [Date().addingTimeInterval(-Double(days) * 86_400)]
+        }
         if let accountID {
             clauses.append("message.accountID = ?")
             arguments += [accountID]

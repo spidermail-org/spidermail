@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   Change the app's behaviour and this page changes with it, like components/Privacy.tsx.
   UPDATED is the date of the last change to the text, not of the last deploy.
 */
-const UPDATED = "8 December 2026";
+const UPDATED = "11 December 2026";
 
 export default function PrivacyPolicy() {
   return (
@@ -93,6 +93,15 @@ export default function PrivacyPolicy() {
               images from a sender, opening a message from that sender loads its images, provided your mail provider has
               authenticated the message. A setting that is off unless you turn it on does the same for every message
               your mail provider has authenticated.
+            </li>
+            <li>
+              <strong className="text-ink">Sender logos, if you switched that on.</strong> A setting that is off unless you
+              turn it on shows a company&apos;s verified logo beside its mail. For a message your mail provider has
+              authenticated, the app asks once per sender domain, through your Mac&apos;s DNS, whether the domain publishes
+              a mark certificate, and if so downloads that certificate from the address the domain names. The request
+              carries no cookie and nothing about you or the message; the server sees your IP address and can tell that
+              someone receives mail from that sender. The logo is taken from the certificate, kept on your Mac, and
+              removed when you turn the setting off.
             </li>
           </List>
           <p>Only when you ask each time, it also connects to:</p>

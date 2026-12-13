@@ -9,7 +9,8 @@ enum Theme {
     /// Panes are see-through on a glass window, so the blurred desktop shows in them too.
     static var card: Color { ThemeSettings.shared.background == .glass ? solidCard.opacity(0.72) : solidCard }
     static var sidebarCard: Color { ThemeSettings.shared.background == .glass ? solidSidebarCard.opacity(0.6) : solidSidebarCard }
-    private static let solidCard = Color(light: 0xFFFFFF, dark: 0x191919)
+    /// The card colour without the glass setting's see-through: for panels that float over content.
+    static let solidCard = Color(light: 0xFFFFFF, dark: 0x191919)
     private static let solidSidebarCard = Color(light: 0xF6F6F8, dark: 0x141414)
     static let cardBorder = Color(light: 0xE4E4EA, dark: 0x2B2B2B)
     /// Background of selected rows and active buttons: a soft wash of the accent.
@@ -88,6 +89,8 @@ struct Avatar: View {
     let address: String
     var size: CGFloat = 40
     var ring: Color?
+    /// The sender's verified brand logo, when the setting is on and one is known.
+    var logo: NSImage?
 
     var initials: String {
         let source = name.isEmpty ? address : name
@@ -98,12 +101,19 @@ struct Avatar: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(Theme.avatarColor(for: address))
-            Text(initials)
-                .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
-                .foregroundStyle(.primary.opacity(0.75))
+            if let logo {
+                // White behind it: many marks are dark shapes on a transparent ground.
+                Circle().fill(.white)
+                Image(nsImage: logo).resizable().interpolation(.high).scaledToFill()
+            } else {
+                Circle().fill(Theme.avatarColor(for: address))
+                Text(initials)
+                    .font(.system(size: size * 0.36, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary.opacity(0.75))
+            }
         }
         .frame(width: size, height: size)
+        .clipShape(.circle)
         .padding(ring == nil ? 0 : 2.5)
         .overlay { if let ring { Circle().strokeBorder(ring, lineWidth: 2) } }
         .accessibilityHidden(true)

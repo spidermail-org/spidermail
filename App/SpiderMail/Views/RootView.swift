@@ -35,6 +35,9 @@ struct RootView: View {
                 }
             }
             .padding(10)
+            if model.showSearch, !model.hasNoAccounts {
+                SearchModal().transition(.opacity)
+            }
             if model.showOnboarding {
                 OnboardingView().transition(.opacity)
             }
@@ -44,6 +47,7 @@ struct RootView: View {
         }
         .tint(Theme.accent)
         .animation(.easeOut(duration: 0.25), value: model.showOnboarding)
+        .animation(.easeOut(duration: 0.12), value: model.showSearch)
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: model.draftToOpen) { _, _ in
             // Read and clear it first: with two main windows open, only one of them may answer.
@@ -133,16 +137,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Button { compose() } label: {
-                Label("New Message", systemImage: "square.and.pencil")
-                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).frame(height: 34)
-                    .background(Theme.accent, in: .rect(cornerRadius: 10))
-            }
-            .buttonStyle(.plain).disabled(model.accounts.isEmpty).tip("New message (⌘N)")
-            .padding(.horizontal, 12)
-            .padding(.top, 46)  // room for the traffic lights
-            .padding(.bottom, 6)
+            Color.clear.frame(height: 34)  // room for the traffic lights
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     sectionLabel("Mailboxes")
@@ -178,6 +173,16 @@ struct SidebarView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
+            // New Message opens the bottom group, above the trial line and the two round buttons.
+            Button { compose() } label: {
+                Label("New Message", systemImage: "square.and.pencil")
+                    .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
+                    .frame(maxWidth: .infinity).frame(height: 34)
+                    .background(Theme.accent, in: .rect(cornerRadius: 10))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain).disabled(model.accounts.isEmpty).tip("New message (⌘N)", above: true)
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 8)
             if case .trial(let days) = model.license {
                 TrialChip(daysLeft: days).padding(.horizontal, 10).padding(.bottom, 8)
             }

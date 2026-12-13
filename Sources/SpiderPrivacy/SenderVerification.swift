@@ -50,6 +50,33 @@ public enum SenderVerification {
         }
     }
 
+    /// What the receiving server recorded about where a message came from, for the reader's
+    /// details: the domain it was sent through (SPF pass), the domain that signed it (DKIM
+    /// pass) and the server that did the checking. Read from the topmost Authentication-Results
+    /// only, with the same parser as `isAuthenticated`; nil where that header gives no pass.
+    /// Same limit as there: a server that adds no such header leaves the sender's own on top.
+    public struct Origin: Equatable, Sendable {
+        public var mailedBy: String?
+        public var signedBy: String?
+        public var checkedBy: String?
+    }
+
+    public static func origin(rawMessage: Data) -> Origin {
+        guard let header = topmostAuthenticationResults(rawMessage) else { return Origin() }
+        let results = parse(header)
+        func domain(_ value: String?) -> String? {
+            guard let d = value?.split(separator: "@").last.map(String.init), d.contains(".") else { return nil }
+            return d
+        }
+        let spf = results.first { $0.method == "spf" && $0.result == "pass" }
+        let dkim = results.first { $0.method == "dkim" && $0.result == "pass" }
+        // The authserv-id: the first token of the first section, through the same reader.
+        let checker = parse("x; id=" + (header.split(separator: ";").first.map(String.init) ?? "")).first?.result
+        return Origin(mailedBy: domain(spf?.properties["smtp.mailfrom"]),
+                      signedBy: domain(dkim?.properties["header.d"] ?? dkim?.properties["header.i"]),
+                      checkedBy: checker.flatMap { $0.contains(".") ? $0 : nil })
+    }
+
     struct MethodResult: Equatable {
         var method: String
         var result: String

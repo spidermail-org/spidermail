@@ -109,6 +109,104 @@ final class AppModel {
 
     /// Settings > Privacy: load remote images on their own for mail the receiving provider
     /// authenticated. Off unless the user turns it on.
+    // MARK: Sender logos (off by default)
+
+    static let brandLogosKey = "showBrandLogos"
+    /// Verified senders' brand logos in place of initials. See `BrandLogoFetcher` for what it
+    /// connects to; nothing is asked while this is off.
+    var showBrandLogos = UserDefaults.standard.bool(forKey: AppModel.brandLogosKey) {
+        didSet {
+            UserDefaults.standard.set(showBrandLogos, forKey: Self.brandLogosKey)
+            if showBrandLogos {
+                refreshLogos()
+            } else {
+                logoTask?.cancel(); logoTask = nil
+                logos = [:]; logoDomainsChecked = []; logosLoaded = false
+                try? store?.deleteSenderLogos()
+            }
+        }
+    }
+    /// Sender domain -> its logo. Negative answers are only in `logoDomainsChecked`.
+    private(set) var logos: [String: NSImage] = [:]
+    private var logoDomainsChecked: Set<String> = []
+    private var logosLoaded = false
+    private var logoTask: Task<Void, Never>?
+    /// Lookups per launch: a mailbox full of new senders must not turn into a burst of requests.
+    private var logoLookupsLeft = 60
+    static let logoRecheckAfter: TimeInterval = 30 * 24 * 3600
+
+    static func senderDomain(_ address: String) -> String? {
+        let parts = address.lowercased().split(separator: "@")
+        guard parts.count == 2, parts[1].contains(".") else { return nil }
+        return String(parts[1])
+    }
+
+    /// The logo for a message's avatar: only with the setting on, and only when this very
+    /// message passed the sender check (a forged From line gets initials).
+    func logo(for message: StoredMessage) -> NSImage? {
+        guard showBrandLogos, message.senderVerified == true, let domain = Self.senderDomain(message.fromAddress) else { return nil }
+        return logos[domain]
+    }
+
+    /// Fills in logos for the mail on screen: marks which downloaded messages are verified
+    /// (store only), then looks up domains not asked about in the last 30 days, a few at a time.
+    private func refreshLogos() {
+        guard showBrandLogos, logoTask == nil, let store, let ledger else { return }
+        let listed = Array(messages.prefix(150))
+        logoTask = Task { [weak self] in
+            defer { self?.logoTask = nil }
+            guard let self else { return }
+            if !self.logosLoaded {
+                let saved = (try? store.senderLogos(checkedSince: Date().addingTimeInterval(-Self.logoRecheckAfter))) ?? []
+                self.logoDomainsChecked = Set(saved.map(\.domain))
+                for row in saved { if let png = row.png, let image = NSImage(data: png) { self.logos[row.domain] = image } }
+                self.logosLoaded = true
+            }
+            // Mail downloaded before this existed: read the stored source once, off the main thread.
+            let unknown = listed.filter { $0.senderVerified == nil }.compactMap { m in m.id.map { ($0, m.fromAddress) } }
+            let marked = await Task.detached(priority: .utility) { () -> Int in
+                var n = 0
+                for (id, from) in unknown {
+                    guard let raw = try? store.body(messageRowID: id)?.raw else { continue }
+                    try? store.setSenderVerified(messageRowID: id, SenderVerification.isAuthenticated(rawMessage: raw, fromAddress: from))
+                    n += 1
+                }
+                return n
+            }.value
+            let current = marked > 0 ? ((try? store.messages(rowIDs: listed.compactMap(\.id))) ?? listed) : listed
+            let wanted = Set(current.filter { $0.senderVerified == true }.compactMap { Self.senderDomain($0.fromAddress) })
+                .subtracting(self.logoDomainsChecked)
+            let fetcher = BrandLogoFetcher(ledger: ledger)
+            var found = 0
+            for domain in wanted.sorted() {
+                guard !Task.isCancelled, self.showBrandLogos, self.logoLookupsLeft > 0 else { break }
+                self.logoLookupsLeft -= 1
+                let png = await fetcher.logoSVG(for: domain).flatMap(Self.png(fromSVG:))
+                guard !Task.isCancelled, self.showBrandLogos else { break }
+                try? store.saveSenderLogo(SenderLogo(domain: domain, png: png))
+                self.logoDomainsChecked.insert(domain)
+                if let png, let image = NSImage(data: png) { self.logos[domain] = image; found += 1 }
+            }
+            self.debugLog("logos: \(marked) message(s) checked, \(wanted.count) domain(s) asked, \(found) logo(s)")
+            if marked > 0 { self.reloadMessages(refreshLogos: false) }
+        }
+    }
+
+    /// The SVG drawn once into a small PNG; only the PNG is kept and shown. `MarkCertificate`
+    /// already refused drawings with scripts or outside references.
+    static func png(fromSVG svg: Data) -> Data? {
+        guard let image = NSImage(data: svg), image.size.width > 0, image.size.height > 0 else { return nil }
+        let side = 128
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
     static let loadVerifiedImagesKey = "loadVerifiedImages"
     var loadVerifiedImages = UserDefaults.standard.bool(forKey: AppModel.loadVerifiedImagesKey) {
         didSet { UserDefaults.standard.set(loadVerifiedImages, forKey: Self.loadVerifiedImagesKey) }
@@ -201,6 +299,12 @@ final class AppModel {
             return
         }
         #if DEBUG
+        // Does the logo lookup work inside the sandbox? SPIDER_DEV_LOGO_CHECK=<domain> asks for one
+        // domain's logo at launch and prints what came back (no setting changed, nothing stored).
+        if let domain = ProcessInfo.processInfo.environment["SPIDER_DEV_LOGO_CHECK"] {
+            let svg = await BrandLogoFetcher(ledger: nil).logoSVG(for: domain)
+            debugLog("logo check \(domain): svg \(svg?.count ?? 0) B, png \(svg.flatMap(Self.png(fromSVG:))?.count ?? 0) B")
+        }
         for dev in DevAccount.allFromEnvironment() where AccountRegistry.load().first(where: { $0.id == dev.config.id }) != dev.config {
             try? await addAccount(dev.config, password: dev.password)
         }
@@ -780,6 +884,39 @@ final class AppModel {
         }
     }
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// The search window (`SearchModal`) is open over the main window.
+    var showSearch = false
+
+    /// The best few matches on this Mac for what is being typed (the search panel). No server
+    /// search here: that starts when the search is committed with Return.
+    func quickSearch(_ text: String, limit: Int = 6) -> [StoredMessage] {
+        guard let store, !SearchQuery.parse(text).isEmpty else { return [] }
+        var seen = Set<String>()
+        return ((try? store.search(text, limit: limit * 3)) ?? [])
+            .filter { m in m.messageID.map { seen.insert(m.accountID + $0).inserted } ?? true }
+            .prefix(limit).map { $0 }
+    }
+
+    /// A match picked in the search window: that message opens in its place (the inboxes when
+    /// it is there, else its own folder) and the list is NOT turned into search results; only
+    /// Return in the search window does that.
+    func openSearchResult(_ message: StoredMessage, query: String) {
+        searchText = ""
+        // Already in the list on screen (this folder, this tab): nothing moves, it is just opened.
+        func rowInList() -> Int64? {
+            (messages.first { $0.id == message.id }
+                ?? messages.first { $0.threadID != nil && $0.threadID == message.threadID && $0.accountID == message.accountID })?.id
+        }
+        if let id = rowInList() { selection = [id]; return }
+        // Only when it is not there does the folder or the tab change.
+        openFromChat(message)
+        guard selection.isEmpty else { return }
+        // Too far down its folder to be in the list: the search is the only list that holds it.
+        searchText = query
+        let row = messages.first { $0.id == message.id }
+            ?? messages.first { $0.accountID == message.accountID && $0.messageID != nil && $0.messageID == message.messageID }
+        if let id = row?.id { selection = [id] }
+    }
 
     // MARK: Tabs
 
@@ -825,8 +962,117 @@ final class AppModel {
         runtimes.values.compactMap { r in r.inboxName.map { (accountID: r.config.id, mailbox: $0) } }
     }
 
-    private func reloadMessages() {
+    // MARK: Older mail (scrolling to the end of a folder)
+
+    /// How many conversations a folder list shows; it grows as older mail is loaded.
+    private var listLimit = 500
+    /// The folder on screen may hold older mail on the server (the list ends with a way to load it).
+    private(set) var hasOlderMail = false
+    private(set) var loadingOlder = false
+    @ObservationIgnored private var olderTask: Task<Void, Never>?
+
+    /// The folders "load older" applies to: the one on screen, or every inbox.
+    private var olderTargets: [(accountID: String, mailbox: String)] {
+        guard !isSearching else { return [] }
+        switch selectedFolder {
+        case .allInboxes: return inboxFolders
+        case .folder(let account, let name): return [(account, name)]
+        default: return []
+        }
+    }
+
+    /// Read from the store (the syncer keeps the mark there), so it is right after every reload.
+    private func refreshHasOlder() {
+        guard let store else { hasOlderMail = false; return }
+        hasOlderMail = olderTargets.contains { t in
+            guard let folder = try? store.folder(accountID: t.accountID, name: t.mailbox), folder.lastSyncedAt != nil else { return false }
+            return folder.windowLow != 1
+        }
+    }
+
+    /// The end of the list came on screen (or its button was pressed): 200 more headers per
+    /// folder. In a tab, a batch may add nothing to this tab, so it goes on for a few batches
+    /// until the list grew or the folder's start was reached.
+    func loadOlder() {
+        guard !loadingOlder, hasOlderMail else { return }
+        let targets = olderTargets
+        guard !targets.isEmpty else { return }
+        let folder = selectedFolder
+        loadingOlder = true
+        olderTask = Task {
+            defer { if selectedFolder == folder { loadingOlder = false } }
+            let shownBefore = messages.count
+            for _ in 0..<5 {
+                var added = 0
+                var more = false
+                for t in targets {
+                    guard let syncer = syncer(t.accountID) else { continue }
+                    do {
+                        let report = try await syncer.loadOlder(t.mailbox)
+                        added += report.added
+                        if !report.reachedStart { more = true }
+                    } catch {
+                        // Offline or the connection dropped: the button stays, to try again.
+                        if Task.isCancelled || selectedFolder != folder { return }
+                        lastError = "Older mail could not be loaded: \(error.localizedDescription)"
+                        return
+                    }
+                }
+                guard !Task.isCancelled, selectedFolder == folder else { return }
+                listLimit += added
+                reloadMessages()  // also re-reads whether more is left
+                if !more || messages.count > shownBefore { return }
+            }
+        }
+    }
+
+    // MARK: Previews for the rows on screen
+
+    static let previewMaxSize: Int64 = 1_000_000
+    /// Listed messages whose body is on this Mac (so an empty preview means "no text", not "not yet").
+    private var downloadedRows: Set<Int64> = []
+    /// Rows whose preview was asked for, and those where asking failed (no spinner for ever).
+    private var previewRequested: Set<Int64> = []
+    private var previewFailed: Set<Int64> = []
+    private var previewQueue: [StoredMessage] = []
+    private var previewTask: Task<Void, Never>?
+
+    /// The row should show a placeholder: its preview is coming (or will, once it is on screen).
+    func previewPending(_ m: StoredMessage) -> Bool {
+        guard m.snippet.isEmpty, let id = m.id, !downloadedRows.contains(id), !previewFailed.contains(id) else { return false }
+        return (m.size ?? 0) <= Self.previewMaxSize && runtimes[m.accountID] != nil
+    }
+
+    /// A row came into view: download its body for the preview, a few rows at a time, behind
+    /// anything the user opens (`prefetchBodies` waits its turn; an opened message goes first).
+    func rowAppeared(_ m: StoredMessage) {
+        guard previewPending(m), let id = m.id, previewRequested.insert(id).inserted else { return }
+        previewQueue.append(m)
+        guard previewTask == nil else { return }
+        previewTask = Task { [weak self] in
+            defer { self?.previewTask = nil }
+            while let self, !Task.isCancelled, !self.previewQueue.isEmpty {
+                try? await Task.sleep(for: .milliseconds(200))  // let a scroll settle; take what is on screen now
+                // The rows that appeared last are the ones being looked at.
+                let batch = Array(self.previewQueue.suffix(6))
+                self.previewQueue.removeLast(batch.count)
+                for (key, rows) in Dictionary(grouping: batch, by: { $0.accountID + "\u{0}" + $0.mailbox }) {
+                    guard let first = rows.first, let syncer = self.syncer(first.accountID) else { continue }
+                    let done = try? await syncer.prefetchBodies(mailbox: first.mailbox, uids: rows.map(\.uid), maxSize: Self.previewMaxSize)
+                    if done == nil { self.previewFailed.formUnion(rows.compactMap(\.id)); self.debugLog("previews failed for \(key.count) key chars") }
+                }
+                self.reloadMessages()
+            }
+        }
+    }
+
+    private func reloadMessages(refreshLogos wantLogos: Bool = true) {
         guard let store else { messages = []; return }
+        defer {
+            downloadedRows = (try? store.downloadedBodies(among: messages.compactMap(\.id))) ?? []
+            refreshHasOlder()
+            if wantLogos, showBrandLogos { refreshLogos() }
+        }
         folderAwaitingFirstSync = awaitingFirstSync(selectedFolder)
         conversationInfo = [:]
         if isSearching {
@@ -853,7 +1099,7 @@ final class AppModel {
                 let present = (try? store.categoriesPresent(inFolders: folders)) ?? []
                 shownTabs = MailCategory.allCases.filter { [.primary, .updates, .promos].contains($0) || present.contains($0) || $0 == inboxTab }
             }
-            let rows = (try? store.conversations(inFolders: folders, category: tabs ? inboxTab : nil)) ?? []
+            let rows = (try? store.conversations(inFolders: folders, category: tabs ? inboxTab : nil, limit: listLimit)) ?? []
             messages = rows.map(\.latest)
             conversationInfo = Dictionary(rows.compactMap { c in c.latest.id.map { ($0, c) } }, uniquingKeysWith: { a, _ in a })
         }
@@ -1113,6 +1359,9 @@ final class AppModel {
     }
 
     private func folderChanged() {
+        previewQueue = []; previewRequested = []; previewFailed = []
+        listLimit = 500
+        olderTask?.cancel(); olderTask = nil; loadingOlder = false
         searchText = ""
         selectedMessageID = nil
         reloadMessages()

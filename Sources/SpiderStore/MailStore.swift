@@ -33,6 +33,9 @@ public struct StoredMessage: Codable, Equatable, Sendable, FetchableRecord, Pers
     public var category: MailCategory = .primary
     /// v11: has attachments? From BODYSTRUCTURE at sync; nil = not known (synced before v11).
     public var hasAttachment: Bool?
+    /// v19: the receiving server confirmed the sender (`SenderVerification`), read from the
+    /// downloaded source. nil = not downloaded, or downloaded before v19 and not looked at yet.
+    public var senderVerified: Bool?
 
     public init(
         id: Int64? = nil, accountID: String, mailbox: String, uid: Int64, messageID: String?,
@@ -124,6 +127,8 @@ public final class MailStore: Sendable {
         registerOutboxClaimMigration(&m) // v16, MailStore+Outbox.swift
         registerThreadIndexMigration(&m) // v17, MailStore+Threads.swift
         registerSearchTriggerMigration(&m) // v18, MailStore+Search.swift
+        registerLogoMigration(&m)     // v19, MailStore+Logos.swift
+        registerWindowMigration(&m)   // v20, MailStore+Sync.swift
         return m
     }
 

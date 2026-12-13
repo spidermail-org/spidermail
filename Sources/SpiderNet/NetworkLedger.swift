@@ -19,6 +19,7 @@ public final class NetworkLedger: Sendable {
         case browser       // a link handed to the default browser (the browser connects, not us)
         case ai            // text sent to an AI provider you chose (cloud or a local model server)
         case update        // "Check for Updates": the list of published versions from the app's own site
+        case logo          // verified senders' logos (off unless turned on): a DNS question and a certificate download per sender domain
     }
 
     let store: MailStore?

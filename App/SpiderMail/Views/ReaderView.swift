@@ -1,3 +1,4 @@
+import SpiderPrivacy
 import SpiderStore
 import SpiderSync
 import SwiftUI
@@ -65,28 +66,34 @@ struct ReaderView: View {
 
     // MARK: Header
 
-    /// Subject first, then who and when; the actions share one strip on the right.
+    @State private var showDetails = false
+
+    /// Two rows. Who and when share the first with the tool strip (short text beside buttons);
+    /// the subject has the second to itself, across the whole pane, and is never cut.
     func header(_ m: StoredMessage) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Avatar(name: m.fromName, address: m.fromAddress, size: 40,
-                   ring: model.accounts.count > 1 ? model.accountColor(m.accountID) : nil)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    // Up to three lines: one line cut most subjects short beside the tool strip.
-                    // Anything longer still shows whole on hover.
-                    Text(m.subject.isEmpty ? "(no subject)" : m.subject)
-                        .font(.system(size: 16, weight: .semibold)).lineLimit(3).textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(m.subject)
-                    if m.flagged { Image(systemName: "flag.fill").font(.system(size: 11)).foregroundStyle(Theme.flag) }
-                }
-                HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 11) {
+        HStack(alignment: .center, spacing: 11) {
+            Avatar(name: m.fromName, address: m.fromAddress, size: 36,
+                   ring: model.accounts.count > 1 ? model.accountColor(m.accountID) : nil, logo: model.logo(for: m))
+            // The sender block is a button: every address, the full date and what the receiving
+            // server recorded about the sender.
+            Button { showDetails.toggle() } label: {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(m.fromName.isEmpty ? m.fromAddress : m.fromName)
-                        .foregroundStyle(.primary.opacity(0.85)).help(m.fromAddress)
-                    Text("·")
-                    Text(metaLine(m))
+                        .font(.system(size: 13.5, weight: .semibold))
+                    HStack(spacing: 4) {
+                        Text(metaLine(m))
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    }
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
                 }
-                .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                .lineLimit(1)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Show details")
+            .popover(isPresented: $showDetails, arrowEdge: .bottom) {
+                MessageDetailsView(message: m, raw: model.body?.raw)
             }
             Spacer(minLength: 8)
             if model.selectedIsServerDraft {
@@ -114,6 +121,14 @@ struct ReaderView: View {
             .fixedSize()
             .background(Theme.field, in: .rect(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+        }
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(m.subject.isEmpty ? "(no subject)" : m.subject)
+                .font(.system(size: 19, weight: .semibold)).lineLimit(nil).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if m.flagged { Image(systemName: "flag.fill").font(.system(size: 12)).foregroundStyle(Theme.flag) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 13)
@@ -602,5 +617,49 @@ struct InviteCard: View {
         }
         .padding(12)
         .background(Theme.field, in: .rect(cornerRadius: 12))
+    }
+}
+
+/// The reader's details popover: everything the header line has no room for.
+struct MessageDetailsView: View {
+    let message: StoredMessage
+    /// The stored source; nil while the message is still downloading (then only what the list knows).
+    let raw: Data?
+
+    var body: some View {
+        let details = raw.flatMap(MessageDetails.read(fromRaw:))
+        let origin = raw.map(SenderVerification.origin(rawMessage:))
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 7) {
+            row("from", people(details?.from) ?? sender)
+            if let to = people(details?.to) { row("to", to) }
+            if let cc = people(details?.cc) { row("cc", cc) }
+            if let date = message.date { row("date", date.formatted(date: .complete, time: .shortened)) }
+            row("subject", message.subject.isEmpty ? "(no subject)" : message.subject)
+            if let mailedBy = origin?.mailedBy { row("mailed-by", mailedBy) }
+            if let signedBy = origin?.signedBy { row("signed-by", signedBy) }
+            if let origin, origin.mailedBy != nil || origin.signedBy != nil, let checker = origin.checkedBy {
+                row("checked by", checker)
+            }
+        }
+        .font(.system(size: 12.5))
+        .padding(16)
+        .frame(width: 420, alignment: .leading)
+    }
+
+    private var sender: String {
+        message.fromName.isEmpty ? message.fromAddress : "\(message.fromName) <\(message.fromAddress)>"
+    }
+
+    private func people(_ list: [MailAddress]?) -> String? {
+        guard let list, !list.isEmpty else { return nil }
+        return list.map { a in a.name.map { "\($0) <\(a.address)>" } ?? a.address }.joined(separator: ", ")
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

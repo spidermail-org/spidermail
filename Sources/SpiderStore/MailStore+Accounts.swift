@@ -18,6 +18,22 @@ extension MailStore {
         }
     }
 
+    /// Which of these messages have their body downloaded.
+    public func downloadedBodies(among rowIDs: [Int64]) throws -> Set<Int64> {
+        guard !rowIDs.isEmpty else { return [] }
+        return try dbQueue.read { db in
+            var found = Set<Int64>()
+            // In groups: SQLite limits the number of values in one statement.
+            for start in stride(from: 0, to: rowIDs.count, by: 500) {
+                let group = Array(rowIDs[start..<min(start + 500, rowIDs.count)])
+                let marks = Array(repeating: "?", count: group.count).joined(separator: ",")
+                found.formUnion(try Int64.fetchAll(db, sql: "SELECT messageRowID FROM message_body WHERE messageRowID IN (\(marks))",
+                                                   arguments: StatementArguments(group)))
+            }
+            return found
+        }
+    }
+
     public func messages(rowIDs: [Int64]) throws -> [StoredMessage] {
         guard !rowIDs.isEmpty else { return [] }
         return try dbQueue.read { db in

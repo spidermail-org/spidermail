@@ -13,6 +13,21 @@ import Testing
         #expect(SenderVerification.isAuthenticated(rawMessage: m, fromAddress: "news@papier.example"))
     }
 
+    @Test func originReadsMailedBySignedByAndTheChecker() {
+        let m = raw(["Authentication-Results: mx.google.com;\r\n       dkim=pass header.i=@papier.example header.s=s1;\r\n       spf=pass (google.com: domain of bounce@mail.papier.example designates 1.2.3.4 as permitted sender) smtp.mailfrom=bounce@mail.papier.example;\r\n       dmarc=pass header.from=papier.example"])
+        #expect(SenderVerification.origin(rawMessage: m)
+                == .init(mailedBy: "mail.papier.example", signedBy: "papier.example", checkedBy: "mx.google.com"))
+    }
+
+    @Test func originShowsNothingForFailuresOrPlantedText() {
+        // Failed checks name no domain; words inside a comment are not results.
+        let failed = raw(["Authentication-Results: mx.example.net; spf=fail smtp.mailfrom=evil.example; dkim=fail header.d=evil.example"])
+        #expect(SenderVerification.origin(rawMessage: failed) == .init(mailedBy: nil, signedBy: nil, checkedBy: "mx.example.net"))
+        let planted = raw(["Authentication-Results: mx.example.net; spf=none (dkim=pass header.d=bank.example) smtp.mailfrom=x.example"])
+        #expect(SenderVerification.origin(rawMessage: planted).signedBy == nil)
+        #expect(SenderVerification.origin(rawMessage: raw([])) == .init())  // the one in the body is not a header
+    }
+
     @Test func dmarcForAnotherDomainDoesNotCount() {
         let m = raw(["Authentication-Results: mx.google.com; dmarc=pass header.from=evil.example"])
         #expect(!SenderVerification.isAuthenticated(rawMessage: m, fromAddress: "news@papier.example"))

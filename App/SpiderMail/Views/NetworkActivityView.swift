@@ -57,6 +57,7 @@ struct NetworkActivityView: View {
         case "ai": "AI you chose (text you asked about)"
         case "oauth": "Sign-in (Microsoft or Google)"
         case "update": "Update check (you asked)"
+        case "logo": "Sender logos (you turned on)"
         default: kind
         }
     }

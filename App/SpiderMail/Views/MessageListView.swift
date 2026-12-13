@@ -9,7 +9,6 @@ struct MessageListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @AppStorage("singleKeyShortcuts") private var singleKeyShortcuts = true
-    @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
     @State private var anchor: Int64?
     let sidebarCollapsed: Bool
@@ -20,6 +19,10 @@ struct MessageListView: View {
         VStack(spacing: 0) {
             header
             searchField
+            // The filters stay above the results, for narrowing without reopening the search window.
+            if model.isSearching {
+                SearchFilterRow(text: $model.searchText, suggestions: false).padding(.bottom, 10)
+            }
             if model.showsTabs { tabs }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -30,11 +33,31 @@ struct MessageListView: View {
                                        selected: message.id.map(model.selection.contains) ?? false,
                                        ringColor: model.accounts.count > 1 ? model.accountColor(message.accountID) : nil,
                                        tag: tag(for: message),
-                                       onServer: message.id.map(model.foundOnServer.contains) ?? false)
+                                       onServer: message.id.map(model.foundOnServer.contains) ?? false,
+                                       logo: model.logo(for: message),
+                                       previewPending: model.previewPending(message))
                                 .id(message.id)
+                                .onAppear { model.rowAppeared(message) }
                                 .contentShape(.rect)
                                 .onTapGesture { click(message) }
                                 .contextMenu { contextMenu(for: message) }
+                        }
+                        // The end of what is on this Mac: reaching it loads older mail.
+                        if model.hasOlderMail, !model.messages.isEmpty || model.loadingOlder {
+                            Group {
+                                if model.loadingOlder {
+                                    HStack(spacing: 8) {
+                                        ProgressView().controlSize(.small)
+                                        Text("Loading older mail…").foregroundStyle(.secondary)
+                                    }
+                                } else {
+                                    Button("Load older mail") { model.loadOlder() }
+                                        .buttonStyle(.plain).foregroundStyle(Theme.accent)
+                                }
+                            }
+                            .font(.system(size: 12.5))
+                            .frame(maxWidth: .infinity).padding(.vertical, 14)
+                            .onAppear { model.loadOlder() }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -67,8 +90,10 @@ struct MessageListView: View {
         }
         .background {
             // ⌘K focuses search from anywhere in the window.
-            Button("") { searchFocused = true }.keyboardShortcut("k", modifiers: .command).hidden()
+            Button("") { model.showSearch = true }.keyboardShortcut("k", modifiers: .command).hidden()
         }
+        // Back from the search window: arrow keys and j/k work in the list again.
+        .onChange(of: model.showSearch) { _, open in if !open { listFocused = true } }
     }
 
     // MARK: Header and search
@@ -106,35 +131,37 @@ struct MessageListView: View {
         }
     }
 
+    // MARK: Search
+
+    /// The search field is a button: searching happens in the search window (⌘K), and this
+    /// shows the search the list is displaying, with a way to clear it.
     var searchField: some View {
-        @Bindable var model = model
-        return HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search everything", text: $model.searchText)
-                .textFieldStyle(.plain)
-                .help("Filters: from:name  is:unread  is:read  is:flagged  has:attachment. Combine them with words, e.g. invoice from:northwind has:attachment")
-                .focused($searchFocused)
-                .onSubmit { listFocused = true }
-                .onKeyPress(.escape) {
-                    model.searchText = ""
-                    listFocused = true
-                    return .handled
+        Button { model.showSearch = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Text(model.isSearching ? model.searchText : "Search everything")
+                    .foregroundStyle(model.isSearching ? Color.primary : Color.secondary).lineLimit(1)
+                Spacer(minLength: 4)
+                if model.isSearching {
+                    Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
+                } else {
+                    Text("⌘K").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Theme.field, in: .rect(cornerRadius: 5))
                 }
-            if !model.searchText.isEmpty {
-                Button { model.searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Clear search")
-            } else {
-                Text("⌘K").font(.caption.monospaced()).foregroundStyle(.secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Theme.field, in: .rect(cornerRadius: 5))
             }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Theme.card, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.cardBorder, lineWidth: 1))
+            .contentShape(.rect)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Theme.card, in: .rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(searchFocused ? Theme.accent.opacity(0.6) : Theme.cardBorder, lineWidth: 1))
+        .buttonStyle(.plain)
+        .accessibilityLabel("Search")
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
     }
+
 
     /// All and the inbox tabs, with unread conversation counts. Gmail accounts use Gmail's own
     /// tabs (Social and Forums appear when there is such mail); other accounts are sorted on this Mac.
@@ -250,7 +277,7 @@ struct MessageListView: View {
         case "a": compose(.replyAll)
         case "f": compose(.forward)
         case "c": compose(nil)
-        case "/": searchFocused = true
+        case "/": model.showSearch = true
         case "z": model.undo()
         default: return .ignored
         }
@@ -313,6 +340,10 @@ struct MessageRow: View {
     var tag: (text: String, color: Color)?
     /// Found by searching the server: the body is still there, it downloads when opened.
     var onServer = false
+    /// The sender's verified brand logo, when the setting is on and one is known.
+    var logo: NSImage?
+    /// The preview text is still being downloaded: show a placeholder where it will be.
+    var previewPending = false
     @State private var hovering = false
 
     var sender: String { message.fromName.isEmpty ? message.fromAddress : message.fromName }
@@ -325,7 +356,7 @@ struct MessageRow: View {
         let avatar: CGFloat = compact ? 26 : 40
         HStack(alignment: compact ? .center : .top, spacing: compact ? 10 : 12) {
             ZStack(alignment: .topLeading) {
-                Avatar(name: message.fromName, address: message.fromAddress, size: avatar, ring: ringColor)
+                Avatar(name: message.fromName, address: message.fromAddress, size: avatar, ring: ringColor, logo: logo)
                 if unread {
                     Circle().fill(Theme.accent).frame(width: 8, height: 8).offset(x: -12, y: avatar / 2 - 4)
                         .accessibilityLabel("Unread")
@@ -360,15 +391,33 @@ struct MessageRow: View {
                         if let tag { tagLabel(tag) }
                     }
                 }
-                if !compact {
+                // The preview line: its text, a placeholder bar while the text is on its way, and
+                // no line at all when the message has no text (unless a tag needs the line).
+                if !compact, !message.snippet.isEmpty || previewPending || tag != nil {
                     HStack(spacing: 6) {
-                        Text(message.snippet.isEmpty ? " " : message.snippet)
-                            .font(.system(size: 12.5 * scale)).foregroundStyle(.secondary).lineLimit(1)
+                        if message.snippet.isEmpty, previewPending {
+                            // Sized by an invisible line of text, so the row does not move when the text arrives.
+                            Text(" ").font(.system(size: 12.5 * scale))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .overlay(alignment: .leading) {
+                                    GeometryReader { geo in
+                                        Capsule().fill(Color.secondary.opacity(0.16))
+                                            .frame(width: geo.size.width * 0.62, height: 7)
+                                            .frame(maxHeight: .infinity, alignment: .center)
+                                    }
+                                }
+                                .accessibilityLabel("Preview loading")
+                        } else {
+                            Text(message.snippet.isEmpty ? " " : message.snippet)
+                                .font(.system(size: 12.5 * scale)).foregroundStyle(.secondary).lineLimit(1)
+                        }
                         if let tag {
                             Spacer(minLength: 4)
                             tagLabel(tag)
                         }
                     }
+                }
+                if !compact {
                     if onServer || message.listUnsubscribe != nil {
                         HStack(spacing: 6) {
                             if onServer { Chip(text: "On server", systemImage: "icloud", tint: Theme.accent) }

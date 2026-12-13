@@ -115,7 +115,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     static let net = "Sources/SpiderNet/"
 
     /// APIs that open a connection: allowed anywhere inside `net`, nowhere else.
-    static let connecting = ["URLSession", "IMAPServer(", "SMTPServer(", "NWConnection", "NWListener"]
+    static let connecting = ["URLSession", "IMAPServer(", "SMTPServer(", "NWConnection", "NWListener", "DNSService", "import dnssd"]
 
     /// Other APIs -> the only files allowed to use them, each for the reason given.
     static let allowlist: [String: Set<String>] = [
@@ -181,7 +181,7 @@ final class StubProtocol: URLProtocol, @unchecked Sendable {
     /// OAuth.swift is absent on purpose: its only socket is the sign-in receiver, which listens on
     /// 127.0.0.1 for the browser's redirect; its outgoing requests go through LedgeredHTTP.
     @Test func everyConnectingFileRecordsToTheLedger() throws {
-        let outgoing = ["URLSession(", "IMAPServer(", "SMTPServer(", "NWConnection("]
+        let outgoing = ["URLSession(", "IMAPServer(", "SMTPServer(", "NWConnection(", "DNSServiceQueryRecord("]
         var checked = 0
         for (path, text) in try Self.sourceFiles() where path.hasPrefix(Self.net) {
             guard outgoing.contains(where: text.contains) else { continue }

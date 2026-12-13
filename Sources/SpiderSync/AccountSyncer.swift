@@ -180,6 +180,10 @@ public actor AccountSyncer {
         } else {
             headers = try await session.fetchNewestHeaders(count: initialWindow, messageCount: status.messageCount)
         }
+        if neverSynced {
+            // Where "load older" starts from. The whole folder fitted in the window: nothing older.
+            folder.windowLow = Int(status.messageCount) <= headers.count ? 1 : headers.map { Int64($0.uid) }.min()
+        }
         let fresh = headers.filter { !local.contains(Int64($0.uid)) }
         try store.upsertThreaded(fresh.map { stored($0, mailbox: name) })
         report.added = fresh.count
@@ -203,28 +207,12 @@ public actor AccountSyncer {
         SyncTrace.note("\(name): \(fresh.count) new stored")
         if folder.role == FolderRole.inbox.rawValue, !fresh.isEmpty || !tabbedFolders.contains(name) {
             let wanted = tabbedFolders.contains(name) ? Set(fresh.map { Int64($0.uid) }) : local.union(fresh.map { Int64($0.uid) })
-            if let low = wanted.min(), let high = wanted.max() {
-                do {
-                    var remaining = wanted
-                    var byCategory: [MailCategory: Set<Int64>] = [:]
-                    var hasTabs = true
-                    for tab in ServerTab.askOrder where hasTabs && !remaining.isEmpty {
-                        guard let hits = try await session.serverTab(tab, uids: UInt32(low)...UInt32(high)) else { hasTabs = false; break }
-                        // The first tab to list a message keeps it, and Primary is asked first.
-                        let mine = Set(hits.map(Int64.init)).intersection(remaining)
-                        byCategory[Self.category(for: tab)] = mine
-                        remaining.subtract(mine)
-                    }
-                    if hasTabs {
-                        report.retabbed = try store.applyServerCategories(accountID: accountID, mailbox: name, uids: low...high, byCategory)
-                    }
-                    tabbedFolders.insert(name)
-                    SyncTrace.note("\(name): tabs read for \(wanted.count) message(s)")
-                } catch {
-                    // Not worth failing the sync: the mail keeps the tab our rules gave it, and
-                    // the next sync asks again.
-                }
-            }
+            // A failed question is not worth failing the sync: the mail keeps the tab our rules
+            // gave it, and the next sync asks again (the folder is not marked as asked).
+            do {
+                if let retabbed = try await readServerTabs(name, wanted: wanted) { report.retabbed = retabbed }
+                tabbedFolders.insert(name)
+            } catch {}
         }
 
         folder.uidValidity = Int64(status.uidValidity)
@@ -239,6 +227,77 @@ public actor AccountSyncer {
         folder.lastSyncedAt = Date()
         try store.saveFolder(folder)
         return report
+    }
+
+    /// Asks the server which inbox tab each of these messages is in and stores the answer.
+    /// nil when the server has no tabs. The folder must be selected.
+    private func readServerTabs(_ name: String, wanted: Set<Int64>) async throws -> Int? {
+        guard let low = wanted.min(), let high = wanted.max() else { return nil }
+        do {
+            var remaining = wanted
+            var byCategory: [MailCategory: Set<Int64>] = [:]
+            for tab in ServerTab.askOrder where !remaining.isEmpty {
+                guard let hits = try await session.serverTab(tab, uids: UInt32(low)...UInt32(high)) else { return nil }
+                // The first tab to list a message keeps it, and Primary is asked first.
+                let mine = Set(hits.map(Int64.init)).intersection(remaining)
+                byCategory[Self.category(for: tab)] = mine
+                remaining.subtract(mine)
+            }
+            SyncTrace.note("\(name): tabs read for \(wanted.count) message(s)")
+            return try store.applyServerCategories(accountID: accountID, mailbox: name, uids: low...high, byCategory)
+        }
+    }
+
+    public struct OlderReport: Sendable, Equatable {
+        public var added = 0
+        /// Nothing older is left on the server.
+        public var reachedStart = false
+    }
+
+    /// Whether the folder may hold mail older than what is on this Mac.
+    public func hasOlder(_ name: String) throws -> Bool {
+        guard let folder = try store.folder(accountID: accountID, name: name), folder.lastSyncedAt != nil else { return false }
+        return folder.windowLow != 1
+    }
+
+    /// Loads about `count` more messages below the ones held (scrolling to the end of a list).
+    /// IMAP cannot ask for "the n messages below this UID", so UID ranges below the mark are
+    /// asked for, each twice as wide as the last, until enough came or UID 1 was reached.
+    public func loadOlder(_ name: String, count: Int = 200) async throws -> OlderReport {
+        try await exclusive { [self] in
+            guard var folder = try store.folder(accountID: accountID, name: name), folder.lastSyncedAt != nil else { return OlderReport() }
+            if folder.windowLow == 1 { return OlderReport(reachedStart: true) }
+            _ = try await selectVerified(name)
+            let local = try store.uids(accountID: accountID, mailbox: name)
+            // Synced before the mark was recorded: the newest `initialWindow` held are certainly
+            // an unbroken run (anything lower may be a single search hit).
+            var mark = folder.windowLow ?? {
+                let newest = local.sorted(by: >)
+                return newest.isEmpty ? 1 : newest[min(initialWindow, newest.count) - 1]
+            }()
+            var report = OlderReport()
+            var span: Int64 = Int64(max(count, 1)) * 2
+            var fresh: [RemoteHeader] = []
+            while mark > 1, fresh.count < count {
+                let low = max(1, mark - span)
+                let found = try await session.fetchHeaders(uids: UInt32(low)...UInt32(mark - 1))
+                fresh += found.filter { !local.contains(Int64($0.uid)) }
+                mark = low
+                span *= 2
+            }
+            try store.upsertThreaded(fresh.map { stored($0, mailbox: name) })
+            if folder.role == FolderRole.inbox.rawValue {
+                // If this fails the older mail keeps our own rules' tab until the next connection asks.
+                _ = try? await readServerTabs(name, wanted: Set(fresh.map { Int64($0.uid) }))
+            }
+            // Re-read: storing does not touch the folder row, but keep to one writer of the mark.
+            folder = try store.folder(accountID: accountID, name: name) ?? folder
+            folder.windowLow = mark
+            try store.saveFolder(folder)
+            report.added = fresh.count
+            report.reachedStart = mark <= 1
+            return report
+        }
     }
 
     /// Searches the account's mail on the server (IMAP SEARCH TEXT), for mail that is not on this
@@ -408,6 +467,9 @@ public actor AccountSyncer {
         let body = try Self.render(raw: raw, messageRowID: rowID, pipeline: pipeline, allowRemoteContent: false)
         try store.saveBody(body)
         try store.setSnippet(messageRowID: rowID, Self.snippet(text: body.text, html: body.html))
+        if let from = try store.messages(rowIDs: [rowID]).first?.fromAddress {
+            try store.setSenderVerified(messageRowID: rowID, SenderVerification.isAuthenticated(rawMessage: raw, fromAddress: from))
+        }
         return body
     }
 
@@ -415,10 +477,18 @@ public actor AccountSyncer {
     /// the connection (one SELECT for the group), so a message the user opens waits for one
     /// group at most.
     public func prefetchBodies(mailbox: String, newest limit: Int = 30, maxSize: Int64 = 1_000_000) async throws -> Int {
-        let candidates = try store.messages(accountID: accountID, mailbox: mailbox, limit: limit)
-            .filter { ($0.size ?? 0) <= maxSize }
+        try await download(try store.messages(accountID: accountID, mailbox: mailbox, limit: limit), mailbox: mailbox, maxSize: maxSize)
+    }
+
+    /// The same for chosen messages of one folder: the rows on screen that have no preview yet.
+    public func prefetchBodies(mailbox: String, uids: [Int64], maxSize: Int64 = 1_000_000) async throws -> Int {
+        let wanted = try uids.compactMap { try store.message(accountID: accountID, mailbox: mailbox, uid: $0) }
+        return try await download(wanted, mailbox: mailbox, maxSize: maxSize)
+    }
+
+    private func download(_ messages: [StoredMessage], mailbox: String, maxSize: Int64) async throws -> Int {
         var missing: [(rowID: Int64, uid: Int64)] = []
-        for message in candidates {
+        for message in messages where (message.size ?? 0) <= maxSize {
             guard let rowID = message.id, try store.body(messageRowID: rowID) == nil else { continue }
             missing.append((rowID, message.uid))
         }
