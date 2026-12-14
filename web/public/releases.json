@@ -1,6 +1,15 @@
 {
   "releases": [
     {
+      "version": "0.11.0",
+      "build": "10",
+      "file": "SpiderMail-0.11.0.dmg",
+      "size": 19291871,
+      "sha256": "446571a6f5b2a355ef3d8f19768209883be54d3ffbfa1a46e841d9de2b829801",
+      "date": "2026-12-13",
+      "minimumSystem": "15.0"
+    },
+    {
       "version": "0.10.3",
       "build": "9",
       "file": "SpiderMail-0.10.3.dmg",
